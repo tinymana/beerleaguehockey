@@ -2,6 +2,32 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.22.0 - 2026-11-28 - Players develop
+
+285 tests. Creative director: "yes that's perfect" to progression (Decision 103).
+
+### Added
+- **Players get better by playing.** Each game closes 1.2% of the gap between a rating and its ceiling, so progress is quick at first and slows as a player nears his ceiling. A goal or an assist counts as a quarter of a game extra. Nothing ever goes down or past a ceiling.
+- **A created player's play style finally does what it promised:** its attributes develop 20% faster (Decisions 48, 57), and nothing is slowed.
+- **Everyone in the league develops,** not only you: each generated player has ceilings 4 to 14 above where he starts. Simulated games and the ice both use the developed ratings.
+- **"Your player" on the season screen:** games, goals, assists, his overall and how far it has risen, and the three ratings that have grown most.
+- **A finished season goes into his career.** His ratings as the season left them, and his games, goals and assists, are saved with the created player. His next season, Pick-Up and the Create a Player screen all start from what he has become.
+
+### How it is built
+- `src/dynasty/development.ts` is pure and tested. **Nothing is stored during a season:** a player's ratings today are worked out from where he started the season, his ceilings and the results, so nothing can be counted twice.
+- A season is added to a career once, when it is complete, and is recognised by its seed: counting it again changes nothing.
+- Saves: the season save is now version 2 (each player has ceilings); **a version 1 save is brought up to date when read**, tested. A created player's career is an optional part of his record; older saves read as before, and a damaged career is repaired or dropped.
+
+### Measured (one created forward, six simulated seasons)
+- Overall 29.4 at creation with a ceiling of 58.0: 33.6 after one season, 37.7 after two, 43.9 after four, 48.8 after six. Skating speed 27 to 44. League teams rise about 1.5 to 2.5 points over a season.
+
+### Known issues
+- **The league starts again each season** with new players at the same level, so a developed player pulls further ahead of it every year. Carrying the league's players over is not built.
+- A season abandoned before the final adds nothing to a career.
+- Goalies do not develop: goalie ratings are not on the ice yet.
+- No aging or decline, no training, no practice between games.
+- All rates are starting values, not approved balance.
+
 ## 0.21.0 - 2026-11-28 - Season mode
 
 278 tests. Creative director: "1 then 2", then "next" (Decision 102). Built to the defaults proposed in the v0.20.0 report.

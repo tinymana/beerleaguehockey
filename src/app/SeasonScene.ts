@@ -4,15 +4,15 @@
  */
 import Phaser from 'phaser';
 import { GAME_HEIGHT, GAME_WIDTH, SCENES, UI } from './config';
-import { loadCreatedPlayers } from './createdPlayerStore';
+import { loadCreatedPlayers, saveCreatedPlayers } from './createdPlayerStore';
 import { Edge, readPad } from './padInput';
 import { addText, fontText } from './pixelFont';
-import { STANDINGS_HEAD, lastResults, nextLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
+import { STANDINGS_HEAD, developmentLines, lastResults, nextLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
 import { loadSeason, saveSeason } from './seasonStore';
 import { seasonPlay, tuningPanel } from './session';
 import { setTitleArtVisible } from './stage';
 import type { CreatedPlayer } from '../dynasty/createdPlayer';
-import { SEASON, newSeason, nextUserGame, recordResult, seasonStage, simulateGame } from '../dynasty/season';
+import { SEASON, bankSeason, newSeason, nextUserGame, recordResult, seasonStage, simulateGame } from '../dynasty/season';
 import type { SeasonState } from '../dynasty/season';
 
 type Command = 'play' | 'sim' | 'new' | 'confirm' | 'back';
@@ -52,6 +52,7 @@ export class SeasonScene extends Phaser.Scene {
     this.at = 0;
     this.texts = [];
     this.menu = [];
+    this.bank();
 
     const g = this.add.graphics();
     g.fillStyle(UI.navy, 1).fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
@@ -129,6 +130,12 @@ export class SeasonScene extends Phaser.Scene {
       this.line(RIGHT, 32, last.title || 'No games played yet', UI.ice);
       last.lines.forEach((text, i) => this.line(RIGHT, 44 + i * 11, text));
       this.line(RIGHT, 104, 'Placeholder team names', UI.dim);
+      // The created player's season: his line, his overall and what has grown most (Decision 103).
+      const progress = developmentLines(s);
+      if (progress.length) {
+        this.line(RIGHT, 124, 'Your player', UI.ice);
+        progress.forEach((text, i) => this.line(RIGHT, 136 + i * 11, text, i === 0 ? UI.gold : UI.white));
+      }
       // What is next.
       this.line(LEFT, 212, nextLine(s), UI.gold);
       const mine = nextUserGame(s);
@@ -183,6 +190,7 @@ export class SeasonScene extends Phaser.Scene {
       if (outcome.problems.length === 0) {
         this.state = outcome.state;
         saveSeason(outcome.state);
+        this.bank();
       }
       this.draw();
     } else if (command === 'new' && s && seasonStage(s) !== 'complete') {
@@ -198,6 +206,23 @@ export class SeasonScene extends Phaser.Scene {
       this.at = 0;
       this.draw();
     }
+  }
+
+  /**
+   * A finished season goes into the created player's career: the ratings it left him with, his games and points.
+   * Counted once: a season already in his career changes nothing.
+   */
+  private bank(): void {
+    const s = this.state;
+    if (!s || s.createdId === null || seasonStage(s) !== 'complete') return;
+    const loaded = loadCreatedPlayers();
+    const player = loaded.store.players.find((p) => p.id === s.createdId);
+    if (!player) return;
+    const banked = bankSeason(player, s);
+    if (banked === player) return;
+    saveCreatedPlayers({ ...loaded.store, players: loaded.store.players.map((p) => (p.id === banked.id ? banked : p)) });
+    // The player shown on this screen is the one just written.
+    if (this.created?.id === banked.id) this.created = banked;
   }
 
   private leave(): void {

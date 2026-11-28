@@ -2,6 +2,25 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.22.0",
+      "date": "2026-11-28",
+      "title": "Getting better",
+      "items": [
+        {
+          "tag": "new",
+          "text": "Players improve by playing. Every game, goal and assist moves your ratings toward your ceiling."
+        },
+        {
+          "tag": "new",
+          "text": "Finish a season and your player keeps what he earned, in Pick-Up and in his next season."
+        },
+        {
+          "tag": "improved",
+          "text": "The season screen shows your player's line and what has grown most."
+        }
+      ]
+    },
+    {
       "version": "0.21.0",
       "date": "2026-11-28",
       "title": "Season mode",

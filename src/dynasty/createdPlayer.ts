@@ -12,6 +12,7 @@ import type { AppearanceRecord } from './appearance';
 import { defaultAppearance, repairAppearance } from './appearance';
 import { startingArchetypeById, startingArchetypesFor } from './archetypes';
 import { backgroundsForAge, CREATED_PLAYER_AGE } from './backgrounds';
+import type { AttributeKey, Ratings } from './attributes';
 import type { DnaInput, PlayerDNA } from './dna';
 import { dnaInputProblems, generateDNA, parseDNA, serializeDNA } from './dna';
 import { playStyleById } from './playStyles';
@@ -78,6 +79,40 @@ export interface CreatedPlayer {
   dna: PlayerDNA;
   appearance: AppearanceRecord;
   profile: PlayerProfile;
+  /** What he has become by playing (Decision 103). Absent until he has finished a season. */
+  career?: PlayerCareer;
+}
+
+/** A created player's record of finished seasons. Only ever added to. */
+export interface PlayerCareer {
+  /** His ratings now: where he started plus what he has gained, never past his ceilings. */
+  ratings: Ratings;
+  /** The seasons already counted, by seed, so none is counted twice. */
+  seasons: number[];
+  games: number;
+  goals: number;
+  assists: number;
+}
+
+/** His ratings today: as developed by the seasons he has finished, or as created. */
+export function currentRatings(player: CreatedPlayer): Ratings {
+  return { ...(player.career?.ratings ?? player.dna.start) };
+}
+
+/** Read a career back, holding every rating between where he started and his ceiling. Anything unreadable is no career. */
+export function repairCareer(raw: unknown, dna: PlayerDNA): PlayerCareer | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Partial<PlayerCareer>;
+  if (!r.ratings || typeof r.ratings !== 'object' || !Array.isArray(r.seasons)) return undefined;
+  const ratings: Ratings = {};
+  for (const key of Object.keys(dna.start) as AttributeKey[]) {
+    const from = dna.start[key] ?? 0;
+    const ceiling = Math.max(from, dna.potential[key] ?? from);
+    const v = (r.ratings as Ratings)[key];
+    ratings[key] = typeof v === 'number' && Number.isFinite(v) ? Math.min(ceiling, Math.max(from, v)) : from;
+  }
+  const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+  return { ratings, seasons: r.seasons.filter((s): s is number => Number.isInteger(s)), games: count(r.games), goals: count(r.goals), assists: count(r.assists) };
 }
 
 export interface CreatedPlayerStore {
@@ -199,9 +234,11 @@ export function parseStore(text: string): CreatedPlayerStore {
   if (raw.version !== CREATED_PLAYER_STORE_VERSION) throw new Error(`Created-player store version ${String(raw.version)} is not supported`);
   const players: CreatedPlayer[] = [];
   for (const entry of raw.players ?? []) {
-    const p = entry as { id?: number; firstName?: string; lastName?: string; age?: number; archetype?: string; dna?: string; appearance?: unknown; profile?: unknown };
+    const p = entry as { id?: number; firstName?: string; lastName?: string; age?: number; archetype?: string; dna?: string; appearance?: unknown; profile?: unknown; career?: unknown };
     if (typeof p.id !== 'number' || typeof p.dna !== 'string' || !p.archetype || !startingArchetypeById(p.archetype)) throw new Error('A created player record is damaged');
-    players.push({ id: p.id, firstName: cleanName(p.firstName ?? ''), lastName: cleanName(p.lastName ?? ''), age: p.age ?? CREATED_PLAYER_AGE, archetype: p.archetype, dna: parseDNA(p.dna), appearance: repairAppearance(p.appearance), profile: repairProfile(p.profile) });
+    const dna = parseDNA(p.dna);
+    const career = repairCareer(p.career, dna);
+    players.push({ id: p.id, firstName: cleanName(p.firstName ?? ''), lastName: cleanName(p.lastName ?? ''), age: p.age ?? CREATED_PLAYER_AGE, archetype: p.archetype, dna, appearance: repairAppearance(p.appearance), profile: repairProfile(p.profile), ...(career ? { career } : {}) });
   }
   if (new Set(players.map((p) => p.id)).size !== players.length) throw new Error('Two created players share an id');
   const nextId = Math.max(raw.nextId ?? 1, ...players.map((p) => p.id + 1), 1);

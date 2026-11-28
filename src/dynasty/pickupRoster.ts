@@ -6,8 +6,8 @@
  */
 import { Rng } from '../core/rng';
 import type { Ratings } from './attributes';
+import { currentRatings } from './createdPlayer';
 import type { CreatedPlayer } from './createdPlayer';
-import { startingAttributes } from './dna';
 import { randomName } from './names';
 
 export interface RosterPlayer {
@@ -120,7 +120,7 @@ export function withCreatedPlayer(roster: readonly RosterPlayer[], player: Creat
     last: player.lastName,
     face: face ?? old.face,
     // A goalie's ratings are not used on the ice yet.
-    ratings: player.dna.position === 'goalie' ? {} : { ...startingAttributes(player.dna).current },
+    ratings: player.dna.position === 'goalie' ? {} : currentRatings(player),
     createdId: player.id,
   };
   return out;

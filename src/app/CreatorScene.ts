@@ -7,7 +7,7 @@ import { EQUIPMENT_SLOTS, NATIONALITIES, RANDOM_FIELDS, composeAppearance, equip
 import { startingArchetypeById, startingArchetypesFor } from '../dynasty/archetypes';
 import { CREATED_PLAYER_AGE, backgroundById, backgroundsForAge } from '../dynasty/backgrounds';
 import type { CreatedPlayer, CreatedPlayerStore, PlayerDraft, PlayerProfile } from '../dynasty/createdPlayer';
-import { CREATED_PLAYER_CONFIG, NAME_MAX, PROFILE_LIMITS, setPlayerAppearance, setPlayerNumber, choosePickUpPlayer, cleanName, confirmDraft, deletePlayer, draftInput, draftProblems, emptyDraft, reconcileDraft } from '../dynasty/createdPlayer';
+import { CREATED_PLAYER_CONFIG, NAME_MAX, PROFILE_LIMITS, currentRatings, setPlayerAppearance, setPlayerNumber, choosePickUpPlayer, cleanName, confirmDraft, deletePlayer, draftInput, draftProblems, emptyDraft, reconcileDraft } from '../dynasty/createdPlayer';
 import { attributeBounds, startingAttributes } from '../dynasty/dna';
 import { influenceById, influenceName, influenceSource, registerWiderRegistry, searchInfluences } from '../dynasty/influences';
 import { randomName } from '../dynasty/names';
@@ -1032,7 +1032,8 @@ export class CreatorScene extends Phaser.Scene {
   private attributeValues(key: AttributeKey, preview?: Partial<PlayerDraft>): { now?: number; potential?: number; start?: [number, number]; ceiling?: [number, number] } | null {
     if (this.mode !== 'edit' && this.mode !== 'confirm' && this.shown) {
       const attributes = startingAttributes(this.shown.dna);
-      return { now: attributes.current[key] ?? 0, potential: attributes.potential[key] ?? 0 };
+      // What he is today: as developed by the seasons he has finished (Decision 103).
+      return { now: Math.round(currentRatings(this.shown)[key] ?? 0), potential: attributes.potential[key] ?? 0 };
     }
     const draft = reconcileDraft({ ...this.draft, ...(preview ?? {}) });
     const input = draftInput(draft, 0);

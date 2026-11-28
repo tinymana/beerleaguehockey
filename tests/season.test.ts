@@ -56,8 +56,8 @@ describe('season mode (Decision 102)', () => {
       expect(t.players.length).toBe(6);
       expect(new Set(t.players.map((p) => p.number)).size).toBe(6);
       expect(t.players[5]?.ratings).toEqual({});
-      expect(teamRating(t)).toBeGreaterThan(SEASON.teamLevels[0] - SEASON.ratingSpread);
-      expect(teamRating(t)).toBeLessThan(SEASON.teamLevels[1] + SEASON.ratingSpread);
+      expect(teamRating(s, t.id)).toBeGreaterThan(SEASON.teamLevels[0] - SEASON.ratingSpread);
+      expect(teamRating(s, t.id)).toBeLessThan(SEASON.teamLevels[1] + SEASON.ratingSpread);
     }
     expect(seasonStage(s)).toBe('regular');
     expect(nextUserGame(s)?.round).toBe(1);

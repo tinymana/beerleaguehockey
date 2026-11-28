@@ -3,7 +3,9 @@
  * words on the season screen. Pure: no Phaser, no browser, so it can be tested.
  */
 import type { RosterPlayer } from '../dynasty/pickupRoster';
-import { SEASON, champion, nextUserGame, regularRounds, scorers, seasonStage, standings } from '../dynasty/season';
+import { ATTRIBUTE_LABELS } from '../dynasty/attributes';
+import { biggestGains, overall } from '../dynasty/development';
+import { SEASON, champion, createdPlace, nextUserGame, playerLine, ratingsNow, regularRounds, scorers, seasonStage, standings } from '../dynasty/season';
 import type { GameResult, ResultGoal, SeasonGame, SeasonState, SeasonTeam } from '../dynasty/season';
 import type { GoalRecord, MatchState } from '../match/sim/match';
 
@@ -21,8 +23,13 @@ export function gameSides(state: SeasonState, game: SeasonGame): GameSides {
   const userSide = game.home === state.userTeam ? 'home' : 'away';
   const mine = state.teams[state.userTeam] as SeasonTeam;
   const theirs = state.teams[userSide === 'home' ? game.away : game.home] as SeasonTeam;
-  const skaters = (t: SeasonTeam): RosterPlayer[] => t.players.slice(0, SEASON.skaters).map((p) => ({ ...p }));
-  const goalie = (t: SeasonTeam): RosterPlayer => ({ ...(t.players[SEASON.skaters] as RosterPlayer) });
+  // Each skater plays by his ratings as developed so far this season.
+  const card = (t: SeasonTeam, place: number): RosterPlayer => {
+    const p = t.players[place] as SeasonTeam['players'][number];
+    return { number: p.number, first: p.first, last: p.last, face: p.face, ratings: ratingsNow(state, t.id, place), ...(p.createdId !== undefined ? { createdId: p.createdId } : {}) };
+  };
+  const skaters = (t: SeasonTeam): RosterPlayer[] => Array.from({ length: SEASON.skaters }, (_, place) => card(t, place));
+  const goalie = (t: SeasonTeam): RosterPlayer => card(t, SEASON.skaters);
   return { roster: [...skaters(mine), ...skaters(theirs), goalie(mine), goalie(theirs)], teams: [mine, theirs], userSide };
 }
 
@@ -121,4 +128,23 @@ export function nextLine(state: SeasonState): string {
   const champ = champion(state);
   if (champ !== null) return `Champions: ${(state.teams[champ] as SeasonTeam).name}${champ === state.userTeam ? '. That is you!' : ''}`;
   return 'Your season is over';
+}
+
+/**
+ * The created player's season so far, for the season screen: his line, his overall and how far it has risen, and
+ * the ratings that have risen most. Empty when there is no created skater in the season.
+ */
+export function developmentLines(state: SeasonState): string[] {
+  const at = createdPlace(state);
+  const p = at ? state.teams[at.team]?.players[at.place] : undefined;
+  if (!at || !p || Object.keys(p.ratings).length === 0) return [];
+  const now = ratingsNow(state, at.team, at.place);
+  const line = playerLine(state, at.team, at.place);
+  const rise = overall(now) - overall(p.ratings);
+  return [
+    `#${p.number} ${p.first.charAt(0)}. ${p.last}`.slice(0, 33),
+    `${line.games} GP  ${line.goals} G  ${line.assists} A`,
+    `Overall ${overall(now).toFixed(1)}  (${rise >= 0.05 ? `+${rise.toFixed(1)}` : 'no change yet'})`,
+    ...biggestGains(p.ratings, now, 3).map((g) => `${ATTRIBUTE_LABELS[g.key].padEnd(20).slice(0, 20)}${Math.round(g.now).toString().padStart(3)} +${g.gain.toFixed(1)}`),
+  ];
 }

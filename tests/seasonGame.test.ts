@@ -36,9 +36,11 @@ describe('season games on the ice (Decision 102)', () => {
       expect(sides.roster.length).toBe(12);
       expect(sides.teams[0].id).toBe(s.userTeam);
       expect(sides.userSide).toBe(game.home === s.userTeam ? 'home' : 'away');
-      expect(sides.roster.slice(0, 5)).toEqual(s.teams[s.userTeam]?.players.slice(0, 5));
-      expect(sides.roster[GOALIE_INDEX[0]]).toEqual(s.teams[s.userTeam]?.players[5]);
-      expect(sides.roster[GOALIE_INDEX[1]]).toEqual(sides.teams[1].players[5]);
+      const who = (p: { number: number; last: string } | undefined): string => `${p?.number} ${p?.last}`;
+      expect(sides.roster.slice(0, 5).map(who)).toEqual(s.teams[s.userTeam]?.players.slice(0, 5).map(who));
+      expect(sides.roster[0]?.ratings).toEqual(s.teams[s.userTeam]?.players[0]?.ratings);
+      expect(who(sides.roster[GOALIE_INDEX[0]])).toBe(who(s.teams[s.userTeam]?.players[5]));
+      expect(who(sides.roster[GOALIE_INDEX[1]])).toBe(who(sides.teams[1].players[5]));
     }
     const [a, b] = [s.games[0], s.games[1]];
     if (a && b) expect(gameSeed(s, a)).not.toBe(gameSeed(s, b));

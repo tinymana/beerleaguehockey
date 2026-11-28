@@ -7,13 +7,14 @@
  * Team names and colours are labelled placeholders, and every number here is a starting value, not approved balance.
  */
 import { Rng } from '../core/rng';
-import type { Ratings } from './attributes';
-import type { CreatedPlayer } from './createdPlayer';
-import { startingAttributes } from './dna';
+import type { AttributeKey, Ratings } from './attributes';
+import { currentRatings } from './createdPlayer';
+import type { CreatedPlayer, PlayerCareer } from './createdPlayer';
+import { DEVELOPMENT, develop, effort, fasterFor } from './development';
 import { randomName } from './names';
 import { PICKUP_ROSTER, portraitOf } from './pickupRoster';
 
-export const SEASON_VERSION = 1;
+export const SEASON_VERSION = 2;
 
 export const SEASON = {
   /** Each team plays every other team home and away. */
@@ -51,8 +52,13 @@ export interface SeasonPlayer {
   last: string;
   /** A place on the 24-face portrait sheet. */
   face: number;
-  /** Empty for a goalie: goalie ratings are not used on the ice yet. */
+  /** His ratings when the season started. Empty for a goalie: goalie ratings are not used on the ice yet. They never change:
+   *  what he is today is worked out from them, his ceilings and the games played (`ratingsNow`). */
   ratings: Ratings;
+  /** The ceiling for each rating (Decision 103). */
+  potential: Ratings;
+  /** Ratings that develop faster, and by how much: a created player's play style. */
+  faster?: Partial<Record<AttributeKey, number>>;
   createdId?: number;
 }
 
@@ -148,7 +154,15 @@ export function makeSchedule(teams: number): { round: number; home: number; away
   return out.sort((x, y) => x.round - y.round);
 }
 
-function makeTeam(id: number, level: number, rng: Rng, names: Set<string>): SeasonTeam {
+/** A generated player's ceilings: each rating's start plus some headroom, seeded by the season, his team and his place. */
+export function seededPotential(seed: number, team: number, place: number, ratings: Ratings): Ratings {
+  const rng = new Rng(seed).fork(`potential-${team}-${place}`);
+  const [lo, hi] = DEVELOPMENT.generatedHeadroom;
+  // In the order the ice lists them, so the draw does not depend on how the save happened to order its keys.
+  return Object.fromEntries(PICKUP_ROSTER.rated.filter((key) => ratings[key] !== undefined).map((key) => [key, Math.min(99, (ratings[key] as number) + lo + rng.int(hi - lo + 1))]));
+}
+
+function makeTeam(seed: number, id: number, level: number, rng: Rng, names: Set<string>): SeasonTeam {
   const look = PLACEHOLDER_TEAMS[id] ?? { name: `Team ${id + 1}`, abbr: `T${id + 1}`, colour: 0x888888 };
   const players: SeasonPlayer[] = [];
   const numbers = new Set<number>();
@@ -166,7 +180,7 @@ function makeTeam(id: number, level: number, rng: Rng, names: Set<string>): Seas
     while (faces.has(face)) face = rng.int(PICKUP_ROSTER.faces);
     faces.add(face);
     const ratings: Ratings = goalie ? {} : Object.fromEntries(PICKUP_ROSTER.rated.map((key) => [key, Math.round(level - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2))]));
-    players.push({ number, first: name.first, last: name.last, face, ratings });
+    players.push({ number, first: name.first, last: name.last, face, ratings, potential: seededPotential(seed, id, i, ratings) });
   }
   return { id, ...look, players };
 }
@@ -180,7 +194,9 @@ export function joinTeam(team: SeasonTeam, player: CreatedPlayer): SeasonTeam {
   const face = portraitOf(player);
   const players = team.players.map((p, i) => {
     if (i === place) {
-      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, ratings: player.dna.position === 'goalie' ? {} : { ...startingAttributes(player.dna).current }, createdId: player.id };
+      const skater = player.dna.position !== 'goalie';
+      // He starts the season as he is today, with his own ceilings and the faster development of his play style.
+      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, ratings: skater ? currentRatings(player) : {}, potential: skater ? { ...player.dna.potential } : {}, faster: skater ? fasterFor(player.dna) : {}, createdId: player.id };
     }
     return { ...p, number: p.number === number ? old.number : p.number, face: face !== null && p.face === face ? old.face : p.face };
   });
@@ -198,15 +214,39 @@ export function newSeason(seed: number, created: CreatedPlayer | null, teamCount
     const j = rng.int(i + 1);
     [levels[i], levels[j]] = [levels[j] as number, levels[i] as number];
   }
-  const teams = levels.map((level, id) => makeTeam(id, level, rng.fork(`team-${id}`), names));
+  const teams = levels.map((level, id) => makeTeam(seed, id, level, rng.fork(`team-${id}`), names));
   if (created) teams[0] = joinTeam(teams[0] as SeasonTeam, created);
   const games: SeasonGame[] = makeSchedule(teamCount).map((g, i) => ({ id: i + 1, stage: 'regular', round: g.round, home: g.home, away: g.away, result: null }));
   return { version: SEASON_VERSION, seed, teams, games, userTeam: 0, createdId: created?.id ?? null };
 }
 
-/** How good a team is: the mean of its skaters' ratings. */
-export function teamRating(team: SeasonTeam): number {
-  const values = team.players.flatMap((p) => Object.values(p.ratings).filter((v): v is number => typeof v === 'number'));
+/** A player's games and points so far this season, from the results. */
+export function playerLine(state: SeasonState, team: number, place: number): { games: number; goals: number; assists: number } {
+  const line = { games: 0, goals: 0, assists: 0 };
+  for (const g of state.games) {
+    if (!g.result || (g.home !== team && g.away !== team)) continue;
+    line.games++;
+    const side = g.home === team ? 'home' : 'away';
+    for (const goal of g.result.goals) {
+      if (goal.team !== side) continue;
+      if (goal.scorer === place) line.goals++;
+      if (goal.assists.includes(place)) line.assists++;
+    }
+  }
+  return line;
+}
+
+/** A player's ratings today: where he started the season, developed by the games he has played and the points he has (Decision 103). */
+export function ratingsNow(state: SeasonState, team: number, place: number): Ratings {
+  const p = state.teams[team]?.players[place];
+  if (!p) return {};
+  const line = playerLine(state, team, place);
+  return develop(p.ratings, p.potential, effort(line.games, line.goals + line.assists), p.faster ?? {});
+}
+
+/** How good a team is today: the mean of its skaters' ratings as developed so far. */
+export function teamRating(state: SeasonState, team: number): number {
+  const values = (state.teams[team]?.players ?? []).flatMap((_, place) => Object.values(ratingsNow(state, team, place)).filter((v): v is number => typeof v === 'number'));
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
 }
 
@@ -224,9 +264,7 @@ function poisson(rng: Rng, mean: number): number {
 /** A game nobody watched: goals from the two teams' ratings, a tie settled in overtime or a shootout. Seeded by the game. */
 export function simulateGame(state: SeasonState, game: SeasonGame): GameResult {
   const rng = new Rng(state.seed).fork(`sim-game-${game.id}`);
-  const home = state.teams[game.home] as SeasonTeam;
-  const away = state.teams[game.away] as SeasonTeam;
-  const edge = (teamRating(home) - teamRating(away)) * SEASON.simPerPoint;
+  const edge = (teamRating(state, game.home) - teamRating(state, game.away)) * SEASON.simPerPoint;
   const scored: Record<'home' | 'away', number> = { home: poisson(rng, Math.max(0.5, SEASON.simGoals * (1 + edge))), away: poisson(rng, Math.max(0.5, SEASON.simGoals * (1 - edge))) };
   const goals: ResultGoal[] = [];
   const one = (side: 'home' | 'away'): void => {
@@ -408,6 +446,32 @@ export function inSeason(state: SeasonState | null, createdId: number): boolean 
   return state !== null && state.createdId === createdId && seasonStage(state) !== 'complete';
 }
 
+/** Where the created player is in this season: his team and place, or null. */
+export function createdPlace(state: SeasonState): { team: number; place: number } | null {
+  for (const t of state.teams) {
+    const place = t.players.findIndex((p) => p.createdId !== undefined && p.createdId === state.createdId);
+    if (place >= 0) return { team: t.id, place };
+  }
+  return null;
+}
+
+/**
+ * Add a finished season to a created player's career: his ratings as the season left them, and his games and points.
+ * Only a complete season counts, only for the player who was in it, and only once: a season already in his career
+ * (by seed) changes nothing. Returns the same player when there is nothing to add.
+ */
+export function bankSeason(player: CreatedPlayer, state: SeasonState): CreatedPlayer {
+  const at = createdPlace(state);
+  if (!at || state.createdId !== player.id || seasonStage(state) !== 'complete') return player;
+  const before: PlayerCareer = player.career ?? { ratings: { ...player.dna.start }, seasons: [], games: 0, goals: 0, assists: 0 };
+  if (before.seasons.includes(state.seed)) return player;
+  const line = playerLine(state, at.team, at.place);
+  const after = ratingsNow(state, at.team, at.place);
+  // A goalie has no ratings in the season; his career ratings stay as they were.
+  const ratings = Object.keys(after).length ? after : before.ratings;
+  return { ...player, career: { ratings, seasons: [...before.seasons, state.seed], games: before.games + line.games, goals: before.goals + line.goals, assists: before.assists + line.assists } };
+}
+
 export function serializeSeason(state: SeasonState): string {
   return JSON.stringify(state);
 }
@@ -416,14 +480,19 @@ export function serializeSeason(state: SeasonState): string {
 export function parseSeason(text: string): SeasonState {
   const raw = JSON.parse(text) as Partial<SeasonState> | null;
   if (typeof raw !== 'object' || raw === null) throw new Error('not a season');
-  if (raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
+  if (raw.version !== 1 && raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
   if (!Number.isInteger(raw.seed)) throw new Error('no seed');
+  // Migration 1 -> 2 (Decision 103): players had no ceilings. Each gets the seeded ceilings a new season would give him;
+  // a created player in a version 1 season is treated the same (his own ceilings come back with his next season).
+  const migrating = raw.version === 1;
   if (!Array.isArray(raw.teams) || raw.teams.length < 4 || raw.teams.length % 2 !== 0) throw new Error('teams are missing');
   const teams = raw.teams;
   for (const [i, t] of teams.entries()) {
     if (typeof t !== 'object' || t === null || t.id !== i || typeof t.name !== 'string' || typeof t.abbr !== 'string' || !Array.isArray(t.players) || t.players.length !== SEASON.skaters + 1) throw new Error(`team ${i} is damaged`);
     for (const p of t.players) {
       if (typeof p !== 'object' || p === null || typeof p.first !== 'string' || typeof p.last !== 'string' || !Number.isInteger(p.number) || !Number.isInteger(p.face) || typeof p.ratings !== 'object' || p.ratings === null) throw new Error(`a player on team ${i} is damaged`);
+      if (migrating && p.potential === undefined) p.potential = seededPotential(raw.seed as number, i, t.players.indexOf(p), p.ratings);
+      if (typeof p.potential !== 'object' || p.potential === null) throw new Error(`a player on team ${i} has no ceilings`);
     }
   }
   if (!Array.isArray(raw.games) || raw.games.length < regularRounds(teams.length) * (teams.length / 2)) throw new Error('the schedule is missing');
