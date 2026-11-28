@@ -7,7 +7,7 @@ import { INFLUENCES } from '../src/dynasty/influences';
 import { playStylesFor } from '../src/dynasty/playStyles';
 import { GOALIE_INDEX, PICKUP_ROSTER, makePickupRoster, portraitOf, withCreatedPlayer } from '../src/dynasty/pickupRoster';
 import { RINK, goalLineY } from '../src/match/sim/rink';
-import { ICE_RATINGS, MODS, NO_MODS, modsFromRatings } from '../src/match/sim/skaterMods';
+import { GOALIE_RATINGS, ICE_RATINGS, MODS, NO_MODS, modsFromRatings } from '../src/match/sim/skaterMods';
 import { SkatingSim } from '../src/match/sim/skatingSim';
 import { cloneTuning } from '../src/match/sim/tuning';
 
@@ -121,7 +121,11 @@ describe('ratings on the ice (Decision 101)', () => {
         expect(v >= PICKUP_ROSTER.ratings[0] && v <= PICKUP_ROSTER.ratings[1]).toBe(true);
       }
     }
-    expect(a[GOALIE_INDEX[0]]?.ratings).toEqual({});
+    // The goalies have goalie ratings from the same range (Decision 104).
+    for (const g of [a[GOALIE_INDEX[0]], a[GOALIE_INDEX[1]]]) {
+      expect(Object.keys(g?.ratings ?? {}).sort()).toEqual([...GOALIE_RATINGS].sort());
+      for (const v of Object.values(g?.ratings ?? {})) expect(v >= PICKUP_ROSTER.ratings[0] && v <= PICKUP_ROSTER.ratings[1]).toBe(true);
+    }
     // Not everyone alike.
     expect(new Set(a.slice(0, 10).map((p) => p.ratings.skatingSpeed)).size).toBeGreaterThan(3);
   });
@@ -142,14 +146,16 @@ describe('ratings on the ice (Decision 101)', () => {
     expect(base[0]?.createdId).toBeUndefined();
   });
 
-  it('a defenseman goes to left defense, a goalie into the net by name only, and a face that is not on the sheet keeps the old portrait', () => {
+  it('a defenseman goes to left defense, a goalie into the net with his own ratings, and a face that is not on the sheet keeps the old portrait', () => {
     const base = makePickupRoster(11);
     const d = withCreatedPlayer(base, created('defense'));
     expect(d[PICKUP_ROSTER.createdPlace.defense]).toMatchObject({ last: 'Rhodes' });
     expect(d[0]).toEqual(base[0]);
     const g = withCreatedPlayer(base, created('goalie', { number: null }, 'bald:bald_03'));
     const keeper = g[GOALIE_INDEX[0]];
-    expect(keeper).toMatchObject({ last: 'Rhodes', number: base[GOALIE_INDEX[0]]?.number, face: base[GOALIE_INDEX[0]]?.face, ratings: {} });
+    expect(keeper).toMatchObject({ last: 'Rhodes', number: base[GOALIE_INDEX[0]]?.number, face: base[GOALIE_INDEX[0]]?.face });
+    // He brings his own goalie ratings.
+    expect(keeper?.ratings.reflexes).toBeGreaterThan(0);
     expect(portraitOf(created('forward', {}, 'bald:bald_03'))).toBe(null);
     expect(portraitOf(created('forward', {}, 'face:face_24'))).toBe(23);
     expect(portraitOf(created('forward', {}, 'face:face_25'))).toBe(null);

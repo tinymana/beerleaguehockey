@@ -2,6 +2,43 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.23.0 - 2026-11-28 - Ratings are everything: goalies, a league that carries over, age
+
+295 tests. Creative director: the development pace is right; "yes, rivals grow or decline"; "ratings are everything and need to affect performance on ice, even with goalies: not all goalies are the same" (Decision 104).
+
+### Ratings bite harder
+- Every effect is about doubled. At a rating of 99 against the ordinary 30: top speed +25% (was +12%), acceleration and turning +40%, shot and pass speed +20%, stick-check reach +30%, shots and passes stray a quarter as much (was a third). At 1 the same amounts the other way, and shots stray two and a half times as much.
+- **Puck control** now matters: good hands keep a stick-checker further away (up to 30%). Ten skater attributes are on the ice.
+
+### Goalies are not all the same
+- **Five goalie ratings are on the ice:** reflexes (how soon he reacts, and how fresh his view of the puck is), positioning (how fast he moves across his crease), glove hand, blocker and pad saves (how quickly each reaches full stretch). An ordinary goalie (30) plays exactly as before.
+- Every goalie has ratings: pick-up goalies, league goalies, and a created goalie brings his own. Goalies develop like everyone else.
+- **Measured** (30 computer games each, skaters all ordinary):
+
+  | Both goalies rated | Goals a game | Save rate |
+  | --- | --- | --- |
+  | 10 | 10.0 | 80.3% |
+  | 30 (as before) | 8.6 | 83.4% |
+  | 50 | 9.2 | 83.2% |
+  | 70 | 7.4 | 85.9% |
+  | 90 | 6.6 | 87.6% |
+
+  With ordinary goalies and every skater rated 15, 45 or 70: 6.3, 10.2 and 10.3 goals a game. A pick-up game with everyone's own ratings: 8.5.
+
+### A league that carries over
+- **"Next season" keeps the league:** the same six teams and the same players, a year older, on a new schedule. Each starts from what last season made of him. "Start a new league" is still there (it asks first).
+- **Rivals grow or decline with age.** Up to 24 a player develops at full pace, 25 to 28 at 60%, 29 to 31 at 30%, 32 and over at 10%. From 31 he also loses a little every summer, more each year, his legs and reflexes twice as fast. League players start aged 19 to 32.
+- **The league remembers:** each finished season's champions, final order, your team's place and record, the scoring leader and your player's line. The season screen shows the last three and the league's average age.
+- Your created player keeps his career from season to season in the same league. **He is not aged by these rules yet.**
+
+### Saves
+- Season save version 3 (ages, goalie ratings, season number, history). **Version 1 and 2 saves are brought up to date when read**, tested.
+
+### Known issues
+- **Nobody retires and no rookies arrive.** Measured over twelve simulated seasons: the league's level rises for about five seasons (29.8 to 31.1), then falls as everyone ages (24.8 by season 12, average age 38). Retirement and new players are not approved, so they are not built.
+- Your own player never declines.
+- All numbers are starting values, not approved balance. The goalie figures at 30 and 50 are within noise of each other.
+
 ## 0.22.0 - 2026-11-28 - Players develop
 
 285 tests. Creative director: "yes that's perfect" to progression (Decision 103).

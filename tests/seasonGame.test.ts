@@ -65,7 +65,7 @@ describe('season games on the ice (Decision 102)', () => {
 
   it('the words on the season screen fit their columns (6 px a letter)', () => {
     let s = newSeason(42, null);
-    expect(stageTitle(s)).toBe('Round 1 of 10');
+    expect(stageTitle(s)).toBe('Season 1  Round 1 of 10');
     expect(lastResults(s)).toEqual({ title: '', lines: [] });
     expect(nextLine(s)).toMatch(/^Next game: \w+ at \w+$/);
     for (let i = 0; i < 30 && nextUserGame(s); i++) {
@@ -79,7 +79,7 @@ describe('season games on the ice (Decision 102)', () => {
       expect(nextLine(s).length * 6).toBeLessThanOrEqual(440);
     }
     expect(seasonStage(s)).toBe('complete');
-    expect(stageTitle(s)).toBe('Season over');
+    expect(stageTitle(s)).toBe('Season 1 is over');
     expect(nextLine(s)).toMatch(/^Champions: /);
     expect(lastResults(s).title).toBe('Playoffs');
     expect(lastResults(s).lines.length).toBe(3);

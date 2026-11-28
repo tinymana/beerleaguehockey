@@ -169,14 +169,17 @@ describe('player development (Decision 103)', () => {
     expect(() => parseSeason(JSON.stringify(broken))).toThrow(/team 3 has no ceilings/);
   });
 
-  it('a created goalie is in the season by name; with no ratings he has nothing to develop, and his career keeps what he had', () => {
+  it('a created goalie develops too: his goalie ratings rise with games in goal and go into his career', () => {
     const goalie = created('goalie');
     const s = simToEnd(newSeason(42, goalie));
     const at = createdPlace(s);
     expect(at?.place).toBe(5);
-    expect(developmentLines(s)).toEqual([]);
+    const lines = developmentLines(s);
+    expect(lines[1]).toMatch(/GP in goal$/);
+    for (const text of lines) expect(text.length * 6).toBeLessThanOrEqual(200);
     const after = bankSeason(goalie, s);
-    expect(after.career?.ratings).toEqual(goalie.dna.start);
     expect(after.career?.seasons).toEqual([42]);
+    expect(after.career?.ratings.reflexes ?? 0).toBeGreaterThan(goalie.dna.start.reflexes ?? 0);
+    expect(after.career?.ratings.reflexes ?? 0).toBeLessThanOrEqual(goalie.dna.potential.reflexes ?? 99);
   });
 });

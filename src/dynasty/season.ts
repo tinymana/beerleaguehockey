@@ -10,11 +10,11 @@ import { Rng } from '../core/rng';
 import type { AttributeKey, Ratings } from './attributes';
 import { currentRatings } from './createdPlayer';
 import type { CreatedPlayer, PlayerCareer } from './createdPlayer';
-import { DEVELOPMENT, develop, effort, fasterFor } from './development';
+import { DEVELOPMENT, develop, effort, fasterFor, overall } from './development';
 import { randomName } from './names';
 import { PICKUP_ROSTER, portraitOf } from './pickupRoster';
 
-export const SEASON_VERSION = 2;
+export const SEASON_VERSION = 3;
 
 export const SEASON = {
   /** Each team plays every other team home and away. */
@@ -34,7 +34,48 @@ export const SEASON = {
   simPerPoint: 0.035,
   /** The most assists counted on one simulated goal, and the chance of each. */
   simAssist: [0.75, 0.45] as const,
+  /** A generated player's age when a league starts, drawn evenly. */
+  ages: [19, 32] as const,
 };
+
+/**
+ * Age (Decision 104): the young improve quickly, the middle-aged slowly, and the old lose a little every summer.
+ * Starting values. A created player is not aged by these rules yet: that is the creative director's call.
+ */
+export const AGING = {
+  /** How much of the normal development a player gets at each age: [from this age, share]. The last that applies wins. */
+  pace: [
+    [0, 1],
+    [25, 0.6],
+    [29, 0.3],
+    [32, 0.1],
+  ] as const,
+  /** From this age a player loses ground every off-season: this much a rating for each year he is past `declineFrom - 1`. */
+  declineFrom: 31,
+  declinePerYear: 0.2,
+  /** Legs and reflexes go first: these ratings lose this many times as much. */
+  physical: ['skatingSpeed', 'acceleration', 'agility', 'reflexes'] as readonly string[],
+  physicalTimes: 2,
+};
+
+/** The share of normal development a player of this age gets. */
+export function agePace(age: number): number {
+  let share = 1;
+  for (const [from, value] of AGING.pace) if (age >= from) share = value;
+  return share;
+}
+
+/** What one off-season takes from a player of this age (his age in the season just ended): nothing before `declineFrom`. */
+export function offSeasonDecline(ratings: Ratings, age: number): Ratings {
+  const years = age - (AGING.declineFrom - 1);
+  if (years <= 0) return { ...ratings };
+  const out: Ratings = {};
+  for (const key of Object.keys(ratings) as AttributeKey[]) {
+    const loss = years * AGING.declinePerYear * (AGING.physical.includes(key) ? AGING.physicalTimes : 1);
+    out[key] = Math.max(1, Math.round(((ratings[key] ?? 0) - loss) * 100) / 100);
+  }
+  return out;
+}
 
 /** Placeholder teams (not approved): plain colour names until the creative director supplies identities. */
 export const PLACEHOLDER_TEAMS: readonly { name: string; abbr: string; colour: number }[] = [
@@ -52,8 +93,10 @@ export interface SeasonPlayer {
   last: string;
   /** A place on the 24-face portrait sheet. */
   face: number;
+  /** His age this season. */
+  age: number;
   /** His ratings when the season started. Empty for a goalie: goalie ratings are not used on the ice yet. They never change:
-   *  what he is today is worked out from them, his ceilings and the games played (`ratingsNow`). */
+   *  what he is today is worked out from them, his ceilings, his age and the games played (`ratingsNow`). A goalie has goalie ratings. */
   ratings: Ratings;
   /** The ceiling for each rating (Decision 103). */
   potential: Ratings;
@@ -101,9 +144,29 @@ export interface SeasonGame {
   result: GameResult | null;
 }
 
+/** One finished season, as the league remembers it. Written once, when the next season is drawn up; never changed. */
+export interface SeasonSummary {
+  number: number;
+  seed: number;
+  champion: number;
+  /** Team ids, best first, as the regular season ended. */
+  order: number[];
+  /** The player's team: where it finished and its record. */
+  userRank: number;
+  userRecord: { wins: number; losses: number; overtimeLosses: number };
+  /** The scoring leader of the regular season. */
+  topScorer: { name: string; team: number; points: number } | null;
+  /** The created player's line over the whole season, playoffs included. */
+  created: { games: number; goals: number; assists: number } | null;
+}
+
 export interface SeasonState {
   version: number;
   seed: number;
+  /** 1 for a league's first season, 2 for its second... */
+  number: number;
+  /** The league's past seasons, oldest first. Only ever added to. */
+  history: SeasonSummary[];
   teams: SeasonTeam[];
   games: SeasonGame[];
   /** The team the player plays for. */
@@ -159,7 +222,18 @@ export function seededPotential(seed: number, team: number, place: number, ratin
   const rng = new Rng(seed).fork(`potential-${team}-${place}`);
   const [lo, hi] = DEVELOPMENT.generatedHeadroom;
   // In the order the ice lists them, so the draw does not depend on how the save happened to order its keys.
-  return Object.fromEntries(PICKUP_ROSTER.rated.filter((key) => ratings[key] !== undefined).map((key) => [key, Math.min(99, (ratings[key] as number) + lo + rng.int(hi - lo + 1))]));
+  return Object.fromEntries([...PICKUP_ROSTER.rated, ...PICKUP_ROSTER.ratedGoalie].filter((key) => ratings[key] !== undefined).map((key) => [key, Math.min(99, (ratings[key] as number) + lo + rng.int(hi - lo + 1))]));
+}
+
+/** A generated player's age when his league starts, seeded by the season, his team and his place. */
+export function seededAge(seed: number, team: number, place: number): number {
+  return SEASON.ages[0] + new Rng(seed).fork(`age-${team}-${place}`).int(SEASON.ages[1] - SEASON.ages[0] + 1);
+}
+
+/** A generated goalie's ratings around his team's level, seeded by the season and his team. */
+export function seededGoalie(seed: number, team: number, level: number): Ratings {
+  const rng = new Rng(seed).fork(`goalie-${team}`);
+  return Object.fromEntries(PICKUP_ROSTER.ratedGoalie.map((key) => [key, Math.max(1, Math.round(level - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2)))]));
 }
 
 function makeTeam(seed: number, id: number, level: number, rng: Rng, names: Set<string>): SeasonTeam {
@@ -179,8 +253,8 @@ function makeTeam(seed: number, id: number, level: number, rng: Rng, names: Set<
     let face = rng.int(PICKUP_ROSTER.faces);
     while (faces.has(face)) face = rng.int(PICKUP_ROSTER.faces);
     faces.add(face);
-    const ratings: Ratings = goalie ? {} : Object.fromEntries(PICKUP_ROSTER.rated.map((key) => [key, Math.round(level - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2))]));
-    players.push({ number, first: name.first, last: name.last, face, ratings, potential: seededPotential(seed, id, i, ratings) });
+    const ratings: Ratings = goalie ? seededGoalie(seed, id, level) : Object.fromEntries(PICKUP_ROSTER.rated.map((key) => [key, Math.round(level - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2))]));
+    players.push({ number, first: name.first, last: name.last, face, age: seededAge(seed, id, i), ratings, potential: seededPotential(seed, id, i, ratings) });
   }
   return { id, ...look, players };
 }
@@ -194,14 +268,15 @@ export function joinTeam(team: SeasonTeam, player: CreatedPlayer): SeasonTeam {
   const face = portraitOf(player);
   const players = team.players.map((p, i) => {
     if (i === place) {
-      const skater = player.dna.position !== 'goalie';
       // He starts the season as he is today, with his own ceilings and the faster development of his play style.
-      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, ratings: skater ? currentRatings(player) : {}, potential: skater ? { ...player.dna.potential } : {}, faster: skater ? fasterFor(player.dna) : {}, createdId: player.id };
+      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, age: player.age + (player.career?.seasons.length ?? 0), ratings: currentRatings(player), potential: { ...player.dna.potential }, faster: fasterFor(player.dna), createdId: player.id };
     }
     return { ...p, number: p.number === number ? old.number : p.number, face: face !== null && p.face === face ? old.face : p.face };
   });
   return { ...team, players };
 }
+
+const freshSchedule = (teamCount: number): SeasonGame[] => makeSchedule(teamCount).map((g, i) => ({ id: i + 1, stage: 'regular', round: g.round, home: g.home, away: g.away, result: null }));
 
 /** A new season: the teams, the whole regular schedule, nothing played. The player's team is the first one. */
 export function newSeason(seed: number, created: CreatedPlayer | null, teamCount: number = PLACEHOLDER_TEAMS.length): SeasonState {
@@ -216,8 +291,7 @@ export function newSeason(seed: number, created: CreatedPlayer | null, teamCount
   }
   const teams = levels.map((level, id) => makeTeam(seed, id, level, rng.fork(`team-${id}`), names));
   if (created) teams[0] = joinTeam(teams[0] as SeasonTeam, created);
-  const games: SeasonGame[] = makeSchedule(teamCount).map((g, i) => ({ id: i + 1, stage: 'regular', round: g.round, home: g.home, away: g.away, result: null }));
-  return { version: SEASON_VERSION, seed, teams, games, userTeam: 0, createdId: created?.id ?? null };
+  return { version: SEASON_VERSION, seed, number: 1, history: [], teams, games: freshSchedule(teamCount), userTeam: 0, createdId: created?.id ?? null };
 }
 
 /** A player's games and points so far this season, from the results. */
@@ -241,13 +315,15 @@ export function ratingsNow(state: SeasonState, team: number, place: number): Rat
   const p = state.teams[team]?.players[place];
   if (!p) return {};
   const line = playerLine(state, team, place);
-  return develop(p.ratings, p.potential, effort(line.games, line.goals + line.assists), p.faster ?? {});
+  // Age slows development for generated players; a created player is not aged yet (Decision 104).
+  const pace = p.createdId !== undefined ? 1 : agePace(p.age);
+  return develop(p.ratings, p.potential, effort(line.games, line.goals + line.assists) * pace, p.faster ?? {});
 }
 
-/** How good a team is today: the mean of its skaters' ratings as developed so far. */
+/** How good a team is today: the mean of its six players' overalls as developed so far, the goalie counting as one of them. */
 export function teamRating(state: SeasonState, team: number): number {
-  const values = (state.teams[team]?.players ?? []).flatMap((_, place) => Object.values(ratingsNow(state, team, place)).filter((v): v is number => typeof v === 'number'));
-  return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+  const overalls = (state.teams[team]?.players ?? []).map((_, place) => overall(ratingsNow(state, team, place))).filter((v) => v > 0);
+  return overalls.length ? overalls.reduce((a, b) => a + b, 0) / overalls.length : 0;
 }
 
 function poisson(rng: Rng, mean: number): number {
@@ -466,10 +542,60 @@ export function bankSeason(player: CreatedPlayer, state: SeasonState): CreatedPl
   const before: PlayerCareer = player.career ?? { ratings: { ...player.dna.start }, seasons: [], games: 0, goals: 0, assists: 0 };
   if (before.seasons.includes(state.seed)) return player;
   const line = playerLine(state, at.team, at.place);
-  const after = ratingsNow(state, at.team, at.place);
-  // A goalie has no ratings in the season; his career ratings stay as they were.
-  const ratings = Object.keys(after).length ? after : before.ratings;
+  // Ratings the season does not carry (a save from before goalies had any) stay as they were.
+  const ratings = { ...before.ratings, ...ratingsNow(state, at.team, at.place) };
   return { ...player, career: { ratings, seasons: [...before.seasons, state.seed], games: before.games + line.games, goals: before.goals + line.goals, assists: before.assists + line.assists } };
+}
+
+/** How a finished season is remembered. */
+export function summarize(state: SeasonState): SeasonSummary | null {
+  const champ = champion(state);
+  if (champ === null) return null;
+  const table = standings(state);
+  const mine = table.find((r) => r.team === state.userTeam);
+  const top = scorers(state)[0];
+  const who = top ? state.teams[top.team]?.players[top.player] : undefined;
+  const at = createdPlace(state);
+  return {
+    number: state.number,
+    seed: state.seed,
+    champion: champ,
+    order: table.map((r) => r.team),
+    userRank: table.findIndex((r) => r.team === state.userTeam) + 1,
+    userRecord: { wins: mine?.wins ?? 0, losses: mine?.losses ?? 0, overtimeLosses: mine?.overtimeLosses ?? 0 },
+    topScorer: top && who && top.points > 0 ? { name: `${who.first.charAt(0)}. ${who.last}`, team: top.team, points: top.points } : null,
+    created: at ? playerLine(state, at.team, at.place) : null,
+  };
+}
+
+/**
+ * The league's next season (Decision 104): the same teams and the same players, a year older. Each starts from what
+ * last season made of him, less what age takes from those past their best; a new schedule; last season written into
+ * the league's history. Only a finished season can be followed. `created` is the created player as he is now (after
+ * his season was added to his career), or null if he is gone: then his place is an ordinary player's.
+ */
+export function nextSeason(state: SeasonState, created: CreatedPlayer | null): SeasonState {
+  const summary = summarize(state);
+  if (seasonStage(state) !== 'complete' || !summary) return state;
+  const stays = created !== null && created.id === state.createdId;
+  const teams = state.teams.map((t) => ({
+    ...t,
+    players: t.players.map((p, place): SeasonPlayer => {
+      const mine = p.createdId !== undefined;
+      if (mine && stays && created) {
+        // He is what his career says he is, and he is not aged by the league's rules yet.
+        return { ...p, age: p.age + 1, ratings: currentRatings(created), potential: { ...created.dna.potential } };
+      }
+      const now = ratingsNow(state, t.id, place);
+      const ratings = offSeasonDecline(now, p.age);
+      // A ceiling never sits below what he is.
+      const potential = Object.fromEntries((Object.keys(ratings) as AttributeKey[]).map((key) => [key, Math.max(ratings[key] ?? 0, p.potential[key] ?? 0)]));
+      const { createdId: _gone, faster: _style, ...rest } = p;
+      return { ...rest, age: p.age + 1, ratings, potential };
+    }),
+  }));
+  const seed = (state.seed * 48271 + 12345) % 2147483647;
+  return { version: SEASON_VERSION, seed, number: state.number + 1, history: [...state.history, summary], teams, games: freshSchedule(teams.length), userTeam: state.userTeam, createdId: stays ? state.createdId : null };
 }
 
 export function serializeSeason(state: SeasonState): string {
@@ -480,18 +606,29 @@ export function serializeSeason(state: SeasonState): string {
 export function parseSeason(text: string): SeasonState {
   const raw = JSON.parse(text) as Partial<SeasonState> | null;
   if (typeof raw !== 'object' || raw === null) throw new Error('not a season');
-  if (raw.version !== 1 && raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
   if (!Number.isInteger(raw.seed)) throw new Error('no seed');
   // Migration 1 -> 2 (Decision 103): players had no ceilings. Each gets the seeded ceilings a new season would give him;
   // a created player in a version 1 season is treated the same (his own ceilings come back with his next season).
   const migrating = raw.version === 1;
+  // Migration 2 -> 3 (Decision 104): players had no ages, goalies no ratings, and a league no history or season number.
+  // Ages are the seeded ones a new league would give; a goalie gets seeded ratings at the level of his team's skaters.
+  const older = raw.version === 1 || raw.version === 2;
   if (!Array.isArray(raw.teams) || raw.teams.length < 4 || raw.teams.length % 2 !== 0) throw new Error('teams are missing');
   const teams = raw.teams;
   for (const [i, t] of teams.entries()) {
     if (typeof t !== 'object' || t === null || t.id !== i || typeof t.name !== 'string' || typeof t.abbr !== 'string' || !Array.isArray(t.players) || t.players.length !== SEASON.skaters + 1) throw new Error(`team ${i} is damaged`);
     for (const p of t.players) {
       if (typeof p !== 'object' || p === null || typeof p.first !== 'string' || typeof p.last !== 'string' || !Number.isInteger(p.number) || !Number.isInteger(p.face) || typeof p.ratings !== 'object' || p.ratings === null) throw new Error(`a player on team ${i} is damaged`);
-      if (migrating && p.potential === undefined) p.potential = seededPotential(raw.seed as number, i, t.players.indexOf(p), p.ratings);
+      const place = t.players.indexOf(p);
+      if (older && p.age === undefined) p.age = seededAge(raw.seed as number, i, place);
+      if (older && place === SEASON.skaters && Object.keys(p.ratings).length === 0) {
+        const skaters = t.players.slice(0, SEASON.skaters).map((x) => overall((x?.ratings ?? {}) as Ratings)).filter((v) => v > 0);
+        p.ratings = seededGoalie(raw.seed as number, i, skaters.length ? skaters.reduce((a, b) => a + b, 0) / skaters.length : SEASON.teamLevels[0]);
+        p.potential = seededPotential(raw.seed as number, i, place, p.ratings);
+      }
+      if (migrating && p.potential === undefined) p.potential = seededPotential(raw.seed as number, i, place, p.ratings);
+      if (!Number.isInteger(p.age)) throw new Error(`a player on team ${i} has no age`);
       if (typeof p.potential !== 'object' || p.potential === null) throw new Error(`a player on team ${i} has no ceilings`);
     }
   }
@@ -510,5 +647,9 @@ export function parseSeason(text: string): SeasonState {
   }
   if (!Number.isInteger(raw.userTeam) || (raw.userTeam as number) < 0 || (raw.userTeam as number) >= teams.length) throw new Error('no team for the player');
   const createdId = typeof raw.createdId === 'number' ? raw.createdId : null;
-  return { version: SEASON_VERSION, seed: raw.seed as number, teams, games: raw.games, userTeam: raw.userTeam as number, createdId };
+  const number = older && raw.number === undefined ? 1 : raw.number;
+  const history = older && raw.history === undefined ? [] : raw.history;
+  if (!Number.isInteger(number) || (number as number) < 1) throw new Error('no season number');
+  if (!Array.isArray(history) || history.some((h) => typeof h !== 'object' || h === null || !Number.isInteger(h.number) || !Number.isInteger(h.champion) || !Array.isArray(h.order))) throw new Error('the league history is damaged');
+  return { version: SEASON_VERSION, seed: raw.seed as number, number: number as number, history, teams, games: raw.games, userTeam: raw.userTeam as number, createdId };
 }

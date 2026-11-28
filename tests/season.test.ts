@@ -55,7 +55,9 @@ describe('season mode (Decision 102)', () => {
     for (const t of s.teams) {
       expect(t.players.length).toBe(6);
       expect(new Set(t.players.map((p) => p.number)).size).toBe(6);
-      expect(t.players[5]?.ratings).toEqual({});
+      // The goalie has goalie ratings (Decision 104), and everyone has an age.
+      expect(Object.keys(t.players[5]?.ratings ?? {}).sort()).toEqual(['blocker', 'gloveHand', 'padSaves', 'positioning', 'reflexes']);
+      for (const p of t.players) expect(p.age >= SEASON.ages[0] && p.age <= SEASON.ages[1]).toBe(true);
       expect(teamRating(s, t.id)).toBeGreaterThan(SEASON.teamLevels[0] - SEASON.ratingSpread);
       expect(teamRating(s, t.id)).toBeLessThan(SEASON.teamLevels[1] + SEASON.ratingSpread);
     }

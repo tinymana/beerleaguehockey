@@ -4,6 +4,8 @@
  * He is deliberately honest: he plays the angle, moves at a finite speed, and reacts to where the puck was a
  * moment ago. Nothing here is tuned to make the bigger net harder to score on. Every number is data.
  */
+import { NO_GOALIE_MODS } from './skaterMods';
+import type { GoalieMods } from './skaterMods';
 import type { Rng } from '../../core/rng';
 import type { RinkEnd, RinkGeometry } from './rink';
 import { PLAY_SCALE, goalLineY } from './rink';
@@ -59,12 +61,14 @@ export interface Goalie {
   gloveSide: 1 | -1;
   /** Seconds left holding a caught puck; 0 when he has none. */
   holding: number;
+  /** What his ratings do to his reactions, his movement and his reach (skaterMods.ts). `NO_GOALIE_MODS` plays as the tuning says. */
+  mods: GoalieMods;
 }
 
 export function makeGoalie(rink: RinkGeometry, end: RinkEnd): Goalie {
   const line = goalLineY(rink, end);
   // The north goalie faces down the screen, so his left (glove) hand is on the viewer's right; the south goalie is the reverse.
-  return { end, x: rink.centerX, y: end === 'top' ? line + GOALIE.depthOut : line - GOALIE.depthOut, vx: 0, gloveSide: end === 'top' ? 1 : -1, holding: 0 };
+  return { end, x: rink.centerX, y: end === 'top' ? line + GOALIE.depthOut : line - GOALIE.depthOut, vx: 0, gloveSide: end === 'top' ? 1 : -1, holding: 0, mods: NO_GOALIE_MODS };
 }
 
 /** Where he wants to be: on the line between the puck (as he last saw it) and the middle of the net. */
@@ -86,8 +90,8 @@ export function goalieDepth(out: number): number {
 }
 
 /** The share of his full stretch he can reach in the time a shot gives him. */
-export function reachShare(flightTime: number): number {
-  return Math.max(0, Math.min(1, (flightTime - GOALIE.reaction) / GOALIE.reachTime));
+export function reachShare(flightTime: number, reaction = 1, limb = 1): number {
+  return Math.max(0, Math.min(1, (flightTime - GOALIE.reaction * reaction) / (GOALIE.reachTime * limb)));
 }
 
 export function stepGoalie(rink: RinkGeometry, goalie: Goalie, seenX: number, seenY: number, dt: number): void {
@@ -95,10 +99,11 @@ export function stepGoalie(rink: RinkGeometry, goalie: Goalie, seenX: number, se
   const out = goalie.end === 'top' ? seenY - line : line - seenY;
   const depth = goalieDepth(out);
   const wantY = goalie.end === 'top' ? line + depth : line - depth;
-  goalie.y += Math.max(-GOALIE.speed * dt, Math.min(GOALIE.speed * dt, wantY - goalie.y));
+  const speed = GOALIE.speed * goalie.mods.speed;
+  goalie.y += Math.max(-speed * dt, Math.min(speed * dt, wantY - goalie.y));
   const target = goalieTarget(rink, goalie, seenX, seenY);
   const want = target - goalie.x;
-  const step = Math.max(-GOALIE.speed * dt, Math.min(GOALIE.speed * dt, want));
+  const step = Math.max(-speed * dt, Math.min(speed * dt, want));
   goalie.vx = step / dt;
   goalie.x += step;
   if (goalie.holding > 0) goalie.holding = Math.max(0, goalie.holding - dt);
@@ -112,14 +117,15 @@ export type ShotOutcome = { saved: SaveKind } | { saved: null; fiveHole: boolean
  * but a glove, blocker or kick save takes time to get to.
  */
 export function resolveShot(goalie: Goalie, offset: number, height: number, flightTime: number = Infinity): ShotOutcome {
-  const stretch = reachShare(flightTime);
+  const m = goalie.mods;
   const reach = Math.abs(offset);
   const side: 'glove' | 'blocker' = Math.sign(offset || 1) === goalie.gloveSide ? 'glove' : 'blocker';
   if (reach <= GOALIE.fiveHoleHalf && height <= GOALIE.fiveHoleHeight && Math.abs(goalie.vx) >= GOALIE.fiveHoleSpeed) return { saved: null, fiveHole: true };
   if (height > GOALIE.reachHeight) return { saved: null, fiveHole: false };
   if (reach <= GOALIE.halfBody) return { saved: height <= GOALIE.padHeight ? 'pad' : 'body' };
-  if (height <= GOALIE.padHeight) return reach <= GOALIE.halfBody + GOALIE.padReach * stretch ? { saved: 'pad' } : { saved: null, fiveHole: false };
-  const arm = (side === 'glove' ? GOALIE.gloveReach : GOALIE.blockerReach) * stretch;
+  // Each of his tools has its own quickness: pads, glove and blocker.
+  if (height <= GOALIE.padHeight) return reach <= GOALIE.halfBody + GOALIE.padReach * reachShare(flightTime, m.reaction, m.pad) ? { saved: 'pad' } : { saved: null, fiveHole: false };
+  const arm = side === 'glove' ? GOALIE.gloveReach * reachShare(flightTime, m.reaction, m.glove) : GOALIE.blockerReach * reachShare(flightTime, m.reaction, m.blocker);
   return reach <= GOALIE.halfBody + arm ? { saved: side } : { saved: null, fiveHole: false };
 }
 

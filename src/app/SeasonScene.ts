@@ -7,15 +7,15 @@ import { GAME_HEIGHT, GAME_WIDTH, SCENES, UI } from './config';
 import { loadCreatedPlayers, saveCreatedPlayers } from './createdPlayerStore';
 import { Edge, readPad } from './padInput';
 import { addText, fontText } from './pixelFont';
-import { STANDINGS_HEAD, developmentLines, lastResults, nextLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
+import { STANDINGS_HEAD, developmentLines, historyLines, lastResults, leagueLine, nextLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
 import { loadSeason, saveSeason } from './seasonStore';
 import { seasonPlay, tuningPanel } from './session';
 import { setTitleArtVisible } from './stage';
 import type { CreatedPlayer } from '../dynasty/createdPlayer';
-import { SEASON, bankSeason, newSeason, nextUserGame, recordResult, seasonStage, simulateGame } from '../dynasty/season';
+import { SEASON, bankSeason, newSeason, nextSeason, nextUserGame, recordResult, seasonStage, simulateGame } from '../dynasty/season';
 import type { SeasonState } from '../dynasty/season';
 
-type Command = 'play' | 'sim' | 'new' | 'confirm' | 'back';
+type Command = 'play' | 'sim' | 'next' | 'new' | 'confirm' | 'back';
 
 const LEFT = 16;
 const RIGHT = 262;
@@ -25,6 +25,8 @@ export class SeasonScene extends Phaser.Scene {
   private warning: string | null = null;
   private created: CreatedPlayer | null = null;
   private commands: Command[] = [];
+  /** The commands last drawn, to notice when the set changes. */
+  private shape = '';
   private at = 0;
   /** "New season" asks once more before it throws a season in progress away. */
   private confirming = false;
@@ -100,7 +102,8 @@ export class SeasonScene extends Phaser.Scene {
       const rounds = (teams - 1) * SEASON.meetings;
       [
         `${teams} teams, ${rounds} games each, then the top ${SEASON.playoffTeams} play off:`,
-        'semifinals and a final, one game each.',
+        'semifinals and a final, one game each. Then the same',
+        'league goes again next season, everyone a year older.',
         '',
         "You play your team's games. The others are simulated.",
         'Standard rules: 3:00 periods, 2:00 overtime, shootout.',
@@ -109,7 +112,7 @@ export class SeasonScene extends Phaser.Scene {
         this.created ? 'He joins the Reds.' : 'Choose one with "Use in Pick-Up" in Create, then start.',
         '',
         'Team names and colours are placeholders.',
-      ].forEach((text, i) => this.line(LEFT, 40 + i * 12, text, i === 6 ? UI.gold : UI.ice));
+      ].forEach((text, i) => this.line(LEFT, 40 + i * 12, text, text.startsWith('Your player') ? UI.gold : UI.ice));
       if (this.warning) this.line(LEFT, 176, this.warning.slice(0, 74), UI.red);
       this.commands = ['new', 'back'];
     } else {
@@ -139,10 +142,21 @@ export class SeasonScene extends Phaser.Scene {
       // What is next.
       this.line(LEFT, 212, nextLine(s), UI.gold);
       const mine = nextUserGame(s);
-      this.commands = mine ? ['play', 'sim', this.confirming ? 'confirm' : 'new', 'back'] : [this.confirming ? 'confirm' : 'new', 'back'];
+      // The league's past, bottom right.
+      const past = historyLines(s, 3);
+      this.line(RIGHT, 232, past.length ? 'Past seasons' : leagueLine(s), past.length ? UI.ice : UI.dim);
+      past.forEach((text, i) => this.line(RIGHT, 244 + i * 11, text));
+      if (past.length) this.line(RIGHT, 244 + past.length * 11, leagueLine(s), UI.dim);
+      const over = seasonStage(s) === 'complete';
+      const fresh: Command = this.confirming ? 'confirm' : 'new';
+      this.commands = mine ? ['play', 'sim', fresh, 'back'] : over ? ['next', fresh, 'back'] : [fresh, 'back'];
     }
     const label = (c: Command): string =>
-      c === 'play' ? 'Play the game' : c === 'sim' ? 'Simulate it' : c === 'confirm' ? 'Really start over? Press again' : c === 'new' ? (s ? 'Start a new season' : 'Start the season') : 'Back to the menu';
+      c === 'play' ? 'Play the game' : c === 'sim' ? 'Simulate it' : c === 'confirm' ? 'Really start over? Press again' : c === 'next' ? 'Next season: same league, a year on' : c === 'new' ? (s ? 'Start a new league' : 'Start the season') : 'Back to the menu';
+    // A different set of commands (the season ended, or a new one began): start at the top one.
+    const shape = this.commands.filter((c) => c !== 'confirm' && c !== 'new').join(',');
+    if (shape !== this.shape) this.at = 0;
+    this.shape = shape;
     this.at = Math.min(this.at, this.commands.length - 1);
     this.commands.forEach((c, i) => {
       const t = addText(this, LEFT, 232 + i * 13, '').setInteractive({ useHandCursor: true });
@@ -193,8 +207,19 @@ export class SeasonScene extends Phaser.Scene {
         this.bank();
       }
       this.draw();
-    } else if (command === 'new' && s && seasonStage(s) !== 'complete') {
-      // A season in progress is only thrown away on a second press.
+    } else if (command === 'next' && s) {
+      // The same teams and players, a year older (Decision 104). His finished season is in his career first.
+      this.bank();
+      const store = loadCreatedPlayers().store;
+      const next = nextSeason(s, store.players.find((p) => p.id === s.createdId) ?? null);
+      if (next !== s) {
+        this.state = next;
+        saveSeason(next);
+        this.at = 0;
+      }
+      this.draw();
+    } else if (command === 'new' && s) {
+      // A league is only thrown away on a second press.
       this.confirming = true;
       this.draw();
     } else if (command === 'new' || command === 'confirm') {

@@ -69,11 +69,12 @@ const pad = (v: string | number, n: number): string => String(v).padStart(n);
 /** "Round 3 of 10", "Semifinals", "Final", "Season over". */
 export function stageTitle(state: SeasonState): string {
   const stage = seasonStage(state);
-  if (stage === 'complete') return 'Season over';
-  if (stage === 'final') return 'The final';
-  if (stage === 'semifinal') return 'Semifinals';
+  const season = `Season ${state.number}`;
+  if (stage === 'complete') return `${season} is over`;
+  if (stage === 'final') return `${season}  The final`;
+  if (stage === 'semifinal') return `${season}  Semifinals`;
   const next = state.games.find((g) => g.stage === 'regular' && !g.result);
-  return `Round ${next ? next.round : regularRounds(state.teams.length)} of ${regularRounds(state.teams.length)}`;
+  return `${season}  Round ${next ? next.round : regularRounds(state.teams.length)} of ${regularRounds(state.teams.length)}`;
 }
 
 export const STANDINGS_HEAD = '   Team     GP  W  L OTL PTS  GF  GA';
@@ -138,13 +139,35 @@ export function developmentLines(state: SeasonState): string[] {
   const at = createdPlace(state);
   const p = at ? state.teams[at.team]?.players[at.place] : undefined;
   if (!at || !p || Object.keys(p.ratings).length === 0) return [];
+  const goalie = at.place === SEASON.skaters;
   const now = ratingsNow(state, at.team, at.place);
   const line = playerLine(state, at.team, at.place);
   const rise = overall(now) - overall(p.ratings);
   return [
     `#${p.number} ${p.first.charAt(0)}. ${p.last}`.slice(0, 33),
-    `${line.games} GP  ${line.goals} G  ${line.assists} A`,
+    goalie ? `${line.games} GP in goal` : `${line.games} GP  ${line.goals} G  ${line.assists} A`,
     `Overall ${overall(now).toFixed(1)}  (${rise >= 0.05 ? `+${rise.toFixed(1)}` : 'no change yet'})`,
     ...biggestGains(p.ratings, now, 3).map((g) => `${ATTRIBUTE_LABELS[g.key].padEnd(20).slice(0, 20)}${Math.round(g.now).toString().padStart(3)} +${g.gain.toFixed(1)}`),
   ];
+}
+
+const ORDINAL = ['', '1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
+
+/** The league's past seasons, newest first: "S2 Whites won. You 4th 3-3-4". */
+export function historyLines(state: SeasonState, count: number): string[] {
+  return [...state.history]
+    .reverse()
+    .slice(0, count)
+    .map((h) => {
+      const champ = state.teams[h.champion]?.name ?? '?';
+      const r = h.userRecord;
+      return `S${h.number} ${champ} won. You ${ORDINAL[h.userRank] ?? `${h.userRank}th`} ${r.wins}-${r.losses}-${r.overtimeLosses}`;
+    });
+}
+
+/** The oldest and youngest facts worth a line: the league's best team and its age, for the season screen's small print. */
+export function leagueLine(state: SeasonState): string {
+  const ages = state.teams.flatMap((t) => t.players.map((p) => p.age));
+  const mean = ages.reduce((a, b) => a + b, 0) / Math.max(1, ages.length);
+  return `League average age ${mean.toFixed(1)}`;
 }

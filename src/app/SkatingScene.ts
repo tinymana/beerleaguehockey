@@ -17,8 +17,8 @@ import { quantize8 } from '../match/sim/input';
 import type { SimInput } from '../match/sim/input';
 import { SIM_DT, SkatingSim } from '../match/sim/skatingSim';
 import { clockText, periodText } from '../match/sim/match';
-import { makePickupRoster, withCreatedPlayer } from '../dynasty/pickupRoster';
-import { modsFromRatings } from '../match/sim/skaterMods';
+import { GOALIE_INDEX, makePickupRoster, withCreatedPlayer } from '../dynasty/pickupRoster';
+import { goalieModsFromRatings, modsFromRatings } from '../match/sim/skaterMods';
 import { loadCreatedPlayers } from './createdPlayerStore';
 import { SIDES, goalCardLines, nameTag, numberTag, penaltyCardLines, penaltyClockLine, scoringLines } from './matchText';
 import { pressOnStars, starUp, starsShown, threeStars } from './stars';
@@ -163,6 +163,8 @@ export class SkatingScene extends Phaser.Scene {
     this.created = this.roster.findIndex((p) => p.createdId !== undefined);
     if (matchMode.teams) {
       this.roster.slice(0, 10).forEach((p, i) => this.sim.setSkaterMods(i, modsFromRatings(p.ratings)));
+      // Not all goalies are the same (Decision 104): each plays by his own ratings.
+      for (const team of [0, 1] as const) this.sim.setGoalieMods(team, goalieModsFromRatings(this.roster[GOALIE_INDEX[team]]?.ratings ?? {}));
     } else if (mine && mine.dna.position !== 'goalie') {
       // Practice: the one skater on the ice is him.
       this.sim.setSkaterMods(0, modsFromRatings(this.roster[this.created]?.ratings ?? {}));

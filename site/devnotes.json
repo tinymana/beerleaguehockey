@@ -2,6 +2,25 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.23.0",
+      "date": "2026-11-28",
+      "title": "Ratings are everything",
+      "items": [
+        {
+          "tag": "improved",
+          "text": "Ratings now hit twice as hard. Fast players fly, snipers snipe, and good hands keep the puck."
+        },
+        {
+          "tag": "new",
+          "text": "Goalies have ratings. A good one will rob you; a bad one will let in a beach ball."
+        },
+        {
+          "tag": "new",
+          "text": "Next season, same league: your rivals come back a year older. The kids get better and the old guys lose a step."
+        }
+      ]
+    },
+    {
       "version": "0.22.0",
       "date": "2026-11-28",
       "title": "Getting better",

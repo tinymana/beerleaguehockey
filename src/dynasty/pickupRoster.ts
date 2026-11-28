@@ -16,7 +16,7 @@ export interface RosterPlayer {
   last: string;
   /** Which of the preset faces is his portrait. */
   face: number;
-  /** What he plays by on the ice. Goalies have none yet. */
+  /** What he plays by on the ice: skater ratings for a skater, goalie ratings for a goalie. */
   ratings: Ratings;
   /** The created player's id, when this place is his. */
   createdId?: number;
@@ -34,7 +34,9 @@ export const PICKUP_ROSTER = {
   /** Throwaway ratings for pick-up skaters: each one drawn evenly from this range. Starting values. */
   ratings: [20, 40] as const,
   /** The ratings a pick-up skater is given: the ones the ice uses. */
-  rated: ['skatingSpeed', 'acceleration', 'agility', 'wristShotPower', 'wristShotAccuracy', 'slapShotPower', 'slapShotAccuracy', 'passing', 'checking'] as const,
+  rated: ['skatingSpeed', 'acceleration', 'agility', 'wristShotPower', 'wristShotAccuracy', 'slapShotPower', 'slapShotAccuracy', 'passing', 'puckControl', 'checking'] as const,
+  /** And the ones a pick-up goalie is given. */
+  ratedGoalie: ['reflexes', 'positioning', 'gloveHand', 'blocker', 'padSaves'] as const,
   /** Where a created player goes on the home side: a forward at centre (0), a defenseman at left defense (3), a goalie in goal. */
   createdPlace: { forward: 0, defense: 3, goalie: 10 } as const,
 };
@@ -79,7 +81,8 @@ export function makePickupRoster(seed: number): RosterPlayer[] {
     let face = rng.int(PICKUP_ROSTER.faces);
     while (faces.has(face)) face = rng.int(PICKUP_ROSTER.faces);
     faces.add(face);
-    players.push({ number, first: name.first, last: name.last, face, ratings: {} });
+    // A goalie's throwaway ratings, from the same range: not all goalies are the same (Decision 104).
+    players.push({ number, first: name.first, last: name.last, face, ratings: Object.fromEntries(PICKUP_ROSTER.ratedGoalie.map((key) => [key, PICKUP_ROSTER.ratings[0] + rate.int(PICKUP_ROSTER.ratings[1] - PICKUP_ROSTER.ratings[0] + 1)])) });
   }
   return players;
 }
@@ -119,8 +122,7 @@ export function withCreatedPlayer(roster: readonly RosterPlayer[], player: Creat
     first: player.firstName,
     last: player.lastName,
     face: face ?? old.face,
-    // A goalie's ratings are not used on the ice yet.
-    ratings: player.dna.position === 'goalie' ? {} : currentRatings(player),
+    ratings: currentRatings(player),
     createdId: player.id,
   };
   return out;

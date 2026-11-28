@@ -23,8 +23,8 @@ import type { Foul, MatchState, StopReason } from './match';
 import { NO_INPUT } from './input';
 import { dropSpot, makeReferee, signalReferee, stepReferee } from './referee';
 import type { RefereeState } from './referee';
-import { NO_MODS } from './skaterMods';
-import type { SkaterMods } from './skaterMods';
+import { NO_GOALIE_MODS, NO_MODS } from './skaterMods';
+import type { GoalieMods, SkaterMods } from './skaterMods';
 import type { Tuning } from './tuning';
 
 export const SIM_DT = 1 / 60;
@@ -191,6 +191,23 @@ export class SkatingSim {
     this.reset();
   }
 
+  /** What each side's goalie plays by: team 0's goalie guards the bottom net, team 1's the top. Kept when the goalies are set again. */
+  private goalieMods: [GoalieMods, GoalieMods] = [NO_GOALIE_MODS, NO_GOALIE_MODS];
+
+  /** Give a team's goalie ratings to play by (see skaterMods.ts), or take them away. */
+  setGoalieMods(team: 0 | 1, mods: GoalieMods | null): void {
+    this.goalieMods[team] = mods ?? NO_GOALIE_MODS;
+    const g = this.goalies.find((x) => x.end === (team === 0 ? 'bottom' : 'top'));
+    if (g) g.mods = this.goalieMods[team];
+  }
+
+  private newGoalies(): Goalie[] {
+    const [top, bottom] = [makeGoalie(this.rink, 'top'), makeGoalie(this.rink, 'bottom')];
+    top.mods = this.goalieMods[1];
+    bottom.mods = this.goalieMods[0];
+    return [top, bottom];
+  }
+
   /** Give a skater ratings to play by (see skaterMods.ts), or take them away. They hold until the teams are set again. */
   setSkaterMods(index: number, mods: SkaterMods | null): void {
     const s = this.skaters[index];
@@ -265,7 +282,7 @@ export class SkatingSim {
     this.stats = { shots: 0, goals: 0, saves: 0, posts: 0, crossbars: 0, over: 0, fiveHole: 0, last: '' };
     this.rng = new Rng(1).fork('rebounds');
     this.seen = [];
-    if (this.goalies.length) this.goalies = [makeGoalie(this.rink, 'top'), makeGoalie(this.rink, 'bottom')];
+    if (this.goalies.length) this.goalies = this.newGoalies();
     this.tick = 0;
     this.dropTick = 0;
     this.goals = 0;
@@ -314,7 +331,7 @@ export class SkatingSim {
 
   /** Put a basic goalie in each net, or take them out. */
   setGoalies(on: boolean): void {
-    this.goalies = on ? [makeGoalie(this.rink, 'top'), makeGoalie(this.rink, 'bottom')] : [];
+    this.goalies = on ? this.newGoalies() : [];
   }
 
   /** Shot power 0..1 for the current wind-up. */
@@ -728,11 +745,12 @@ export class SkatingSim {
   private stepGoalies(dt: number): void {
     if (!this.goalies.length) return;
     this.seen.push({ x: this.puck.x, y: this.puck.y });
-    const delay = Math.round(GOALIE.reaction / SIM_DT);
-    while (this.seen.length > delay + 1) this.seen.shift();
-    const saw = this.seen[0] as { x: number; y: number };
-    for (const g of this.goalies) {
+    // Each goalie sees the puck as it was a moment ago: how long ago is his reflexes. Keep enough for the slowest.
+    const delays = this.goalies.map((g) => Math.round((GOALIE.reaction * g.mods.reaction) / SIM_DT));
+    while (this.seen.length > Math.max(...delays) + 1) this.seen.shift();
+    for (const [i, g] of this.goalies.entries()) {
       const had = g.holding > 0;
+      const saw = this.seen[Math.max(0, this.seen.length - 1 - (delays[i] as number))] as { x: number; y: number };
       stepGoalie(this.rink, g, saw.x, saw.y, dt);
       if (had && g.holding === 0 && this.puck.state === 'held') {
         // He drops the puck to his glove side for play to go on.
@@ -1064,7 +1082,7 @@ export class SkatingSim {
     const p = this.puck;
     [p.x, p.y, p.vx, p.vy, p.z, p.vz] = [m.dot.x, m.dot.y, 0, 0, 0, 0];
     p.state = 'held';
-    if (this.goalies.length) this.goalies = [makeGoalie(this.rink, 'top'), makeGoalie(this.rink, 'bottom')];
+    if (this.goalies.length) this.goalies = this.newGoalies();
     this.seen = [];
     this.launchTick = -1;
     this.chain = [];
@@ -1396,7 +1414,8 @@ export class SkatingSim {
     const p = this.puck;
     const from = (x: number, y: number): number => Math.min(Math.hypot(x - this.bladeX(s), y - this.bladeY(s)), Math.hypot(x - s.x, y - s.y));
     const c = this.carrier();
-    const onPuck = c !== null && c.team !== s.team && from(p.x, p.y) <= CONTACT.reach * s.mods.checkReach;
+    // His reach with the stick against the carrier's hands: a good checker reaches further, good puck control keeps it away.
+    const onPuck = c !== null && c.team !== s.team && from(p.x, p.y) <= (CONTACT.reach * s.mods.checkReach) / c.mods.control;
     // He has only just got it: the stick finds nothing, and nothing is called.
     if (onPuck && c && this.tick - c.possessTick < TEAM.pokeGrace / SIM_DT) return;
     if (onPuck && c) {
@@ -1539,7 +1558,7 @@ export class SkatingSim {
     const p = this.puck;
     p.state = 'carried';
     [p.x, p.y, p.vx, p.vy, p.z, p.vz] = [this.bladeX(shooter), this.bladeY(shooter), 0, 0, 0, 0];
-    if (this.goalies.length) this.goalies = [makeGoalie(this.rink, 'top'), makeGoalie(this.rink, 'bottom')];
+    if (this.goalies.length) this.goalies = this.newGoalies();
     this.seen = [];
     this.launchTick = -1;
     this.beatGoalie = false;
