@@ -5,7 +5,7 @@
 import type { RosterPlayer } from '../dynasty/pickupRoster';
 import { ATTRIBUTE_LABELS } from '../dynasty/attributes';
 import { biggestGains, overall } from '../dynasty/development';
-import { SEASON, champion, createdPlace, nextUserGame, playerLine, ratingsNow, regularRounds, scorers, seasonStage, standings } from '../dynasty/season';
+import { SEASON, champion, createdPlace, nextUserGame, playerLine, ratingsNow, roundsIn, scorers, seasonStage, standings } from '../dynasty/season';
 import type { GameResult, ResultGoal, SeasonGame, SeasonState, SeasonTeam } from '../dynasty/season';
 import type { GoalRecord, MatchState } from '../match/sim/match';
 
@@ -74,16 +74,16 @@ export function stageTitle(state: SeasonState): string {
   if (stage === 'final') return `${season}  The final`;
   if (stage === 'semifinal') return `${season}  Semifinals`;
   const next = state.games.find((g) => g.stage === 'regular' && !g.result);
-  return `${season}  Round ${next ? next.round : regularRounds(state.teams.length)} of ${regularRounds(state.teams.length)}`;
+  return `${season}  Round ${next ? next.round : roundsIn(state)} of ${roundsIn(state)}`;
 }
 
-export const STANDINGS_HEAD = '   Team     GP  W  L OTL PTS  GF  GA';
+export const STANDINGS_HEAD = '    Team     GP  W  L OTL PTS  GF  GA';
 
 /** One line a team, best first; the top four make the playoffs. */
 export function standingsLines(state: SeasonState): { text: string; team: number }[] {
   return standings(state).map((r, i) => {
     const t = state.teams[r.team] as SeasonTeam;
-    return { team: r.team, text: `${pad(i + 1, 1)}. ${t.name.padEnd(8)}${pad(r.played, 3)}${pad(r.wins, 3)}${pad(r.losses, 3)}${pad(r.overtimeLosses, 4)}${pad(r.points, 4)}${pad(r.goalsFor, 4)}${pad(r.goalsAgainst, 4)}` };
+    return { team: r.team, text: `${pad(i + 1, 2)}. ${t.name.padEnd(8)}${pad(r.played, 3)}${pad(r.wins, 3)}${pad(r.losses, 3)}${pad(r.overtimeLosses, 4)}${pad(r.points, 4)}${pad(r.goalsFor, 4)}${pad(r.goalsAgainst, 4)}` };
   });
 }
 
@@ -170,4 +170,12 @@ export function leagueLine(state: SeasonState): string {
   const ages = state.teams.flatMap((t) => t.players.map((p) => p.age));
   const mean = ages.reduce((a, b) => a + b, 0) / Math.max(1, ages.length);
   return `League average age ${mean.toFixed(1)}`;
+}
+
+/** Who hung them up after last season: "Retired: 3 (J. Smith 49, ...)", short enough for the column; empty when nobody did. */
+export function retiredLine(state: SeasonState): string {
+  const gone = state.history[state.history.length - 1]?.retired ?? [];
+  if (gone.length === 0) return '';
+  const first = gone[0];
+  return `Retired: ${gone.length}${first ? ` (${first.name} ${first.age}${gone.length > 1 ? '...' : ''})` : ''}`.slice(0, 34);
 }

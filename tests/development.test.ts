@@ -119,7 +119,7 @@ describe('player development (Decision 103)', () => {
     const line = playerLine(s, at.team, at.place);
     const after = bankSeason(player, s);
     expect(after.career).toEqual({ ratings: ratingsNow(s, at.team, at.place), seasons: [42], games: line.games, goals: line.goals, assists: line.assists });
-    expect(line.games).toBeGreaterThanOrEqual(10);
+    expect(line.games).toBeGreaterThanOrEqual(9);
     expect(overall(currentRatings(after))).toBeGreaterThan(overall(player.dna.start));
     for (const key of Object.keys(player.dna.start) as (keyof typeof player.dna.start)[]) {
       expect(currentRatings(after)[key] ?? 0).toBeGreaterThanOrEqual(player.dna.start[key] ?? 0);

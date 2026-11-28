@@ -31,27 +31,30 @@ function playOut(state: SeasonState, win: (round: number) => boolean): SeasonSta
 }
 
 describe('season mode (Decision 102)', () => {
-  it('the schedule: every team plays once a round, meets every other team home and away, ten games each for six teams', () => {
-    const games = makeSchedule(6);
-    expect(regularRounds(6)).toBe(10);
-    expect(games.length).toBe(30);
-    for (let round = 1; round <= 10; round++) {
+  it('the schedule: ten teams, every team plays once a round and meets every other team once, nine games each', () => {
+    const games = makeSchedule(10);
+    expect(regularRounds(10)).toBe(9);
+    expect(games.length).toBe(45);
+    for (let round = 1; round <= 9; round++) {
       const teams = games.filter((g) => g.round === round).flatMap((g) => [g.home, g.away]);
-      expect(teams.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(teams.sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
-    for (let a = 0; a < 6; a++) {
-      expect(games.filter((g) => g.home === a).length).toBe(5);
-      for (let b = 0; b < 6; b++) if (a !== b) expect(games.filter((g) => g.home === a && g.away === b).length).toBe(1);
+    for (let a = 0; a < 10; a++) {
+      // Four or five at home, never a lopsided season.
+      const home = games.filter((g) => g.home === a).length;
+      expect(home === 4 || home === 5).toBe(true);
+      for (let b = a + 1; b < 10; b++) expect(games.filter((g) => (g.home === a && g.away === b) || (g.home === b && g.away === a)).length).toBe(1);
     }
   });
 
-  it('a new season: six placeholder teams of five skaters and a goalie, different names, the same for the same seed', () => {
+  it('a new season: ten placeholder teams of five skaters and a goalie, different names, the same for the same seed', () => {
     const s = newSeason(42, null);
     expect(newSeason(42, null)).toEqual(s);
     expect(newSeason(43, null).teams[0]?.players[0]).not.toEqual(s.teams[0]?.players[0]);
     expect(s.teams.map((t) => t.name)).toEqual(PLACEHOLDER_TEAMS.map((t) => t.name));
     const names = s.teams.flatMap((t) => t.players.map((p) => `${p.first} ${p.last}`));
-    expect(new Set(names).size).toBe(36);
+    expect(s.teams.length).toBe(10);
+    expect(new Set(names).size).toBe(60);
     for (const t of s.teams) {
       expect(t.players.length).toBe(6);
       expect(new Set(t.players.map((p) => p.number)).size).toBe(6);
@@ -88,7 +91,7 @@ describe('season mode (Decision 102)', () => {
     expect(once.games.filter((g) => g.round === 2).some((g) => g.result)).toBe(false);
     const twice = recordResult(once, id, { ...result, home: 9, away: 0, goals: [] });
     expect(twice.state).toBe(once);
-    expect(standings(once).reduce((n, r) => n + r.played, 0)).toBe(6);
+    expect(standings(once).reduce((n, r) => n + r.played, 0)).toBe(10);
     const mine = standings(once).find((r) => r.team === s.userTeam);
     expect(mine).toMatchObject({ played: 1, wins: 1, points: 2, goalsFor: 2, goalsAgainst: 1 });
     // The player's line: a goal and an assist for his first two skaters.
@@ -112,13 +115,13 @@ describe('season mode (Decision 102)', () => {
     expect(recordResult(s, id, so).problems).toEqual([]);
   });
 
-  it('a whole season: ten rounds, standings that add up, an overtime loss worth a point, then semifinals, a final and a champion', () => {
+  it('a whole season: nine rounds, standings that add up, an overtime loss worth a point, then semifinals, a final and a champion', () => {
     const s = playOut(newSeason(42, null), () => true);
     expect(seasonStage(s)).toBe('complete');
     const table = standings(s);
-    expect(table.every((r) => r.played === 10)).toBe(true);
+    expect(table.every((r) => r.played === 9)).toBe(true);
     expect(table[0]?.team).toBe(s.userTeam);
-    expect(table.reduce((n, r) => n + r.wins, 0)).toBe(30);
+    expect(table.reduce((n, r) => n + r.wins, 0)).toBe(45);
     expect(table.reduce((n, r) => n + r.goalsFor, 0)).toBe(table.reduce((n, r) => n + r.goalsAgainst, 0));
     for (const r of table) expect(r.points).toBe(r.wins * 2 + r.overtimeLosses);
     for (let i = 1; i < table.length; i++) expect((table[i - 1]?.points ?? 0) >= (table[i]?.points ?? 0)).toBe(true);

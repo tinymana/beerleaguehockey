@@ -2,6 +2,25 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.24.0",
+      "date": "2026-11-28",
+      "title": "A real beer league",
+      "items": [
+        {
+          "tag": "new",
+          "text": "Ten teams in the league now, nine games each, then playoffs."
+        },
+        {
+          "tag": "new",
+          "text": "Players retire at 50 and a rookie takes the sweater. Yes, some of these guys are 49."
+        },
+        {
+          "tag": "new",
+          "text": "Your own player ages too. Durable, tireless players last longer."
+        }
+      ]
+    },
+    {
       "version": "0.23.0",
       "date": "2026-11-28",
       "title": "Ratings are everything",

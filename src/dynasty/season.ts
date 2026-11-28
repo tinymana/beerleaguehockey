@@ -17,8 +17,8 @@ import { PICKUP_ROSTER, portraitOf } from './pickupRoster';
 export const SEASON_VERSION = 3;
 
 export const SEASON = {
-  /** Each team plays every other team home and away. */
-  meetings: 2,
+  /** How many times each team plays every other team: once, for a nine-game season in a ten-team league (Decision 105). */
+  meetings: 1,
   playoffTeams: 4,
   points: { win: 2, overtimeLoss: 1, loss: 0 },
   /** Skaters a side, then one goalie: C, LW, RW, LD, RD, G. */
@@ -34,8 +34,14 @@ export const SEASON = {
   simPerPoint: 0.035,
   /** The most assists counted on one simulated goal, and the chance of each. */
   simAssist: [0.75, 0.45] as const,
-  /** A generated player's age when a league starts, drawn evenly. */
-  ages: [19, 32] as const,
+  /** A generated player's age when a league starts, drawn evenly: the whole range a beer league has, so it starts as it will go on. */
+  ages: [19, 46] as const,
+  /** A league player whose next birthday would be this plays no more (Decision 105). */
+  retireAge: 50,
+  /** The rookie who takes a retired player's place: his age, his ratings relative to the league's base level, and his headroom. */
+  rookieAges: [19, 22] as const,
+  rookieLevel: 25,
+  rookieHeadroom: [8, 22] as const,
 };
 
 /**
@@ -47,31 +53,59 @@ export const AGING = {
   pace: [
     [0, 1],
     [25, 0.6],
-    [29, 0.3],
-    [32, 0.1],
+    [30, 0.3],
+    [36, 0.1],
   ] as const,
-  /** From this age a player loses ground every off-season: this much a rating for each year he is past `declineFrom - 1`. */
-  declineFrom: 31,
-  declinePerYear: 0.2,
+  /** What each summer takes from a rating, by age in the season just ended: [from this age, points]. The last that applies wins. */
+  decline: [
+    [0, 0],
+    [36, 0.5],
+    [43, 1],
+  ] as const,
   /** Legs and reflexes go first: these ratings lose this many times as much. */
   physical: ['skatingSpeed', 'acceleration', 'agility', 'reflexes'] as readonly string[],
   physicalTimes: 2,
+  /**
+   * A created player ages by his DNA (Decision 105): the mean of his durability and endurance ceilings is his
+   * longevity. Each ten points above 50 puts every age above a year later, each ten below a year earlier (at most
+   * four either way), and scales what a summer takes: half as much at 99, half as much again at 1.
+   */
+  longevityYears: 4,
+  longevitySpan: 0.5,
 };
 
+/** How a player ages: how many years later than the table everything happens to him, and how hard a summer hits. */
+export interface AgingProfile {
+  later: number;
+  rate: number;
+}
+
+export const ORDINARY_AGING: Readonly<AgingProfile> = Object.freeze({ later: 0, rate: 1 });
+
+/** A created player's aging, from his DNA: durable, tireless players last longer and lose less. */
+export function agingFor(dna: { potential: Ratings }): AgingProfile {
+  const values = [dna.potential.durability, dna.potential.endurance].filter((v): v is number => typeof v === 'number');
+  if (values.length === 0) return { ...ORDINARY_AGING };
+  const longevity = values.reduce((a, b) => a + b, 0) / values.length;
+  const lean = Math.max(-1, Math.min(1, (longevity - 50) / 49));
+  return { later: Math.max(-AGING.longevityYears, Math.min(AGING.longevityYears, Math.round((longevity - 50) / 10))), rate: 1 - lean * AGING.longevitySpan };
+}
+
 /** The share of normal development a player of this age gets. */
-export function agePace(age: number): number {
+export function agePace(age: number, profile: AgingProfile = ORDINARY_AGING): number {
   let share = 1;
-  for (const [from, value] of AGING.pace) if (age >= from) share = value;
+  for (const [from, value] of AGING.pace) if (age - profile.later >= from) share = value;
   return share;
 }
 
-/** What one off-season takes from a player of this age (his age in the season just ended): nothing before `declineFrom`. */
-export function offSeasonDecline(ratings: Ratings, age: number): Ratings {
-  const years = age - (AGING.declineFrom - 1);
-  if (years <= 0) return { ...ratings };
+/** What one off-season takes from a player of this age (his age in the season just ended): nothing before his decline begins. */
+export function offSeasonDecline(ratings: Ratings, age: number, profile: AgingProfile = ORDINARY_AGING): Ratings {
+  let points = 0;
+  for (const [from, value] of AGING.decline) if (age - profile.later >= from) points = value;
+  if (points <= 0) return { ...ratings };
   const out: Ratings = {};
   for (const key of Object.keys(ratings) as AttributeKey[]) {
-    const loss = years * AGING.declinePerYear * (AGING.physical.includes(key) ? AGING.physicalTimes : 1);
+    const loss = points * profile.rate * (AGING.physical.includes(key) ? AGING.physicalTimes : 1);
     out[key] = Math.max(1, Math.round(((ratings[key] ?? 0) - loss) * 100) / 100);
   }
   return out;
@@ -85,6 +119,10 @@ export const PLACEHOLDER_TEAMS: readonly { name: string; abbr: string; colour: n
   { name: 'Golds', abbr: 'GLD', colour: 0xffc83a },
   { name: 'Blacks', abbr: 'BLK', colour: 0x30343f },
   { name: 'Whites', abbr: 'WHT', colour: 0xe8eef6 },
+  { name: 'Oranges', abbr: 'ORG', colour: 0xf08a24 },
+  { name: 'Purples', abbr: 'PUR', colour: 0x8a4fd0 },
+  { name: 'Greys', abbr: 'GRY', colour: 0x8a93a3 },
+  { name: 'Teals', abbr: 'TEL', colour: 0x1fa6a0 },
 ];
 
 export interface SeasonPlayer {
@@ -102,6 +140,8 @@ export interface SeasonPlayer {
   potential: Ratings;
   /** Ratings that develop faster, and by how much: a created player's play style. */
   faster?: Partial<Record<AttributeKey, number>>;
+  /** How he ages, when it is not the ordinary way: a created player's DNA (Decision 105). */
+  aging?: AgingProfile;
   createdId?: number;
 }
 
@@ -158,6 +198,8 @@ export interface SeasonSummary {
   topScorer: { name: string; team: number; points: number } | null;
   /** The created player's line over the whole season, playoffs included. */
   created: { games: number; goals: number; assists: number } | null;
+  /** Who retired after it, and the rookies who took their places (Decision 105). Absent in seasons from before retirement existed. */
+  retired?: { name: string; team: number; age: number; rookie: string }[];
 }
 
 export interface SeasonState {
@@ -198,6 +240,9 @@ export interface ScorerRow {
 /** Rounds in a regular season of `teams` teams. */
 export const regularRounds = (teams: number): number => (teams - 1) * SEASON.meetings;
 
+/** Rounds in this season's schedule, whatever rules it was drawn up under. */
+export const roundsIn = (state: { games: { stage: string; round: number }[] }): number => Math.max(0, ...state.games.filter((g) => g.stage === 'regular').map((g) => g.round));
+
 /** A round robin by the circle method: every team plays once a round; the second half swaps home and away. */
 export function makeSchedule(teams: number): { round: number; home: number; away: number }[] {
   const ring = Array.from({ length: teams }, (_, i) => i);
@@ -207,8 +252,10 @@ export function makeSchedule(teams: number): { round: number; home: number; away
     for (let i = 0; i < teams / 2; i++) {
       const a = ring[i] as number;
       const b = ring[teams - 1 - i] as number;
-      // Alternate who is at home so nobody has a long run either way.
-      const [home, away] = (r + i) % 2 === 0 ? [a, b] : [b, a];
+      // Who is at home: the lower-numbered team when the two numbers add to an odd one, the higher when even.
+      // Every team ends within one game of half its games at home.
+      const [lo, hi] = a < b ? [a, b] : [b, a];
+      const [home, away] = (lo + hi) % 2 === 1 ? [lo, hi] : [hi, lo];
       for (let m = 0; m < SEASON.meetings; m++) out.push({ round: r + 1 + m * half, home: m % 2 === 0 ? home : away, away: m % 2 === 0 ? away : home });
     }
     // Hold the first team, turn the rest.
@@ -269,7 +316,7 @@ export function joinTeam(team: SeasonTeam, player: CreatedPlayer): SeasonTeam {
   const players = team.players.map((p, i) => {
     if (i === place) {
       // He starts the season as he is today, with his own ceilings and the faster development of his play style.
-      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, age: player.age + (player.career?.seasons.length ?? 0), ratings: currentRatings(player), potential: { ...player.dna.potential }, faster: fasterFor(player.dna), createdId: player.id };
+      return { number, first: player.firstName, last: player.lastName, face: face ?? old.face, age: player.age + (player.career?.seasons.length ?? 0), ratings: currentRatings(player), potential: { ...player.dna.potential }, faster: fasterFor(player.dna), aging: agingFor(player.dna), createdId: player.id };
     }
     return { ...p, number: p.number === number ? old.number : p.number, face: face !== null && p.face === face ? old.face : p.face };
   });
@@ -315,8 +362,8 @@ export function ratingsNow(state: SeasonState, team: number, place: number): Rat
   const p = state.teams[team]?.players[place];
   if (!p) return {};
   const line = playerLine(state, team, place);
-  // Age slows development for generated players; a created player is not aged yet (Decision 104).
-  const pace = p.createdId !== undefined ? 1 : agePace(p.age);
+  // Age slows development: by the ordinary table, or by a created player's own DNA (Decision 105).
+  const pace = agePace(p.age, p.aging ?? ORDINARY_AGING);
   return develop(p.ratings, p.potential, effort(line.games, line.goals + line.assists) * pace, p.faster ?? {});
 }
 
@@ -547,6 +594,23 @@ export function bankSeason(player: CreatedPlayer, state: SeasonState): CreatedPl
   return { ...player, career: { ratings, seasons: [...before.seasons, state.seed], games: before.games + line.games, goals: before.goals + line.goals, assists: before.assists + line.assists } };
 }
 
+/** A rookie for a retired player's place: young, raw, with more room to grow than most. Seeded by the new season, his team and his place. */
+function makeRookie(seed: number, team: SeasonTeam, place: number, names: Set<string>): SeasonPlayer {
+  const rng = new Rng(seed).fork(`rookie-${team.id}-${place}`);
+  let name = randomName(rng);
+  while (names.has(`${name.first} ${name.last}`)) name = randomName(rng);
+  names.add(`${name.first} ${name.last}`);
+  // A face nobody else on the team has, if there is one.
+  const taken = new Set(team.players.filter((_, i) => i !== place).map((p) => p.face));
+  let face = rng.int(PICKUP_ROSTER.faces);
+  for (let tries = 0; tries < 40 && taken.has(face); tries++) face = rng.int(PICKUP_ROSTER.faces);
+  const keys = place === SEASON.skaters ? PICKUP_ROSTER.ratedGoalie : PICKUP_ROSTER.rated;
+  const ratings: Ratings = Object.fromEntries(keys.map((key) => [key, Math.max(1, Math.round(SEASON.rookieLevel - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2)))]));
+  const [lo, hi] = SEASON.rookieHeadroom;
+  const potential: Ratings = Object.fromEntries(keys.map((key) => [key, Math.min(99, (ratings[key] as number) + lo + rng.int(hi - lo + 1))]));
+  return { number: 0, first: name.first, last: name.last, face, age: SEASON.rookieAges[0] + rng.int(SEASON.rookieAges[1] - SEASON.rookieAges[0] + 1), ratings, potential };
+}
+
 /** How a finished season is remembered. */
 export function summarize(state: SeasonState): SeasonSummary | null {
   const champ = champion(state);
@@ -578,23 +642,32 @@ export function nextSeason(state: SeasonState, created: CreatedPlayer | null): S
   const summary = summarize(state);
   if (seasonStage(state) !== 'complete' || !summary) return state;
   const stays = created !== null && created.id === state.createdId;
+  const seed = (state.seed * 48271 + 12345) % 2147483647;
+  const retired: NonNullable<SeasonSummary['retired']> = [];
+  const names = new Set(state.teams.flatMap((t) => t.players.map((p) => `${p.first} ${p.last}`)));
   const teams = state.teams.map((t) => ({
     ...t,
     players: t.players.map((p, place): SeasonPlayer => {
       const mine = p.createdId !== undefined;
       if (mine && stays && created) {
-        // He is what his career says he is, and he is not aged by the league's rules yet.
-        return { ...p, age: p.age + 1, ratings: currentRatings(created), potential: { ...created.dna.potential } };
+        // He is what his career says he is, less what the summer took: he ages by his own DNA (Decision 105). He does not retire.
+        return { ...p, age: p.age + 1, ratings: offSeasonDecline(currentRatings(created), p.age, p.aging ?? ORDINARY_AGING), potential: { ...created.dna.potential } };
+      }
+      if (p.age + 1 >= SEASON.retireAge) {
+        // He hangs them up; a rookie takes his number and his place.
+        const rookie = makeRookie(seed, t, place, names);
+        retired.push({ name: `${p.first.charAt(0)}. ${p.last}`, team: t.id, age: p.age, rookie: `${rookie.first.charAt(0)}. ${rookie.last}` });
+        return { ...rookie, number: p.number };
       }
       const now = ratingsNow(state, t.id, place);
-      const ratings = offSeasonDecline(now, p.age);
+      const ratings = offSeasonDecline(now, p.age, p.aging ?? ORDINARY_AGING);
       // A ceiling never sits below what he is.
       const potential = Object.fromEntries((Object.keys(ratings) as AttributeKey[]).map((key) => [key, Math.max(ratings[key] ?? 0, p.potential[key] ?? 0)]));
       const { createdId: _gone, faster: _style, ...rest } = p;
       return { ...rest, age: p.age + 1, ratings, potential };
     }),
   }));
-  const seed = (state.seed * 48271 + 12345) % 2147483647;
+  summary.retired = retired;
   return { version: SEASON_VERSION, seed, number: state.number + 1, history: [...state.history, summary], teams, games: freshSchedule(teams.length), userTeam: state.userTeam, createdId: stays ? state.createdId : null };
 }
 

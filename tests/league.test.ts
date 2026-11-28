@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { historyLines, leagueLine, stageTitle } from '../src/app/seasonGame';
+import { historyLines, leagueLine, retiredLine, stageTitle } from '../src/app/seasonGame';
 import { startingArchetypesFor } from '../src/dynasty/archetypes';
 import { confirmDraft, currentRatings, emptyDraft, emptyStore } from '../src/dynasty/createdPlayer';
 import type { CreatedPlayer } from '../src/dynasty/createdPlayer';
 import { overall } from '../src/dynasty/development';
 import { INFLUENCES } from '../src/dynasty/influences';
 import { playStylesFor } from '../src/dynasty/playStyles';
-import { AGING, SEASON_VERSION, agePace, bankSeason, champion, createdPlace, newSeason, nextSeason, nextUserGame, offSeasonDecline, parseSeason, ratingsNow, recordResult, seasonStage, serializeSeason, simulateGame, standings, summarize } from '../src/dynasty/season';
+import { AGING, ORDINARY_AGING, SEASON, SEASON_VERSION, agePace, agingFor, bankSeason, champion, createdPlace, newSeason, nextSeason, nextUserGame, offSeasonDecline, parseSeason, ratingsNow, recordResult, seasonStage, serializeSeason, simulateGame, standings, summarize } from '../src/dynasty/season';
 import type { SeasonState } from '../src/dynasty/season';
 import { GOALIE, makeGoalie, reachShare, resolveShot, stepGoalie } from '../src/match/sim/goalie';
 import { RINK } from '../src/match/sim/rink';
@@ -101,16 +101,42 @@ describe('goalies are not all the same (Decision 104)', () => {
 });
 
 describe('a league that carries over (Decision 104)', () => {
-  it('age: the young develop at full pace, the old barely, and only those past thirty lose ground in the summer', () => {
-    expect([18, 24, 25, 28, 29, 31, 32, 40].map(agePace)).toEqual([1, 1, 0.6, 0.6, 0.3, 0.3, 0.1, 0.1]);
+  it('age: the young develop at full pace, the old barely; from 36 a summer takes a little, from 43 more, legs and reflexes twice as much', () => {
+    expect([18, 24, 25, 29, 30, 35, 36, 49].map((age) => agePace(age))).toEqual([1, 1, 0.6, 0.6, 0.3, 0.3, 0.1, 0.1]);
     const r = { skatingSpeed: 40, passing: 40 };
-    expect(offSeasonDecline(r, 30)).toEqual(r);
-    const at31 = offSeasonDecline(r, AGING.declineFrom);
-    expect(at31.passing).toBeCloseTo(40 - AGING.declinePerYear, 1);
-    expect(at31.skatingSpeed).toBeCloseTo(40 - AGING.declinePerYear * AGING.physicalTimes, 1);
-    // Every year it is a little more, and nothing goes below 1.
-    expect((offSeasonDecline(r, 36).skatingSpeed ?? 0) < (at31.skatingSpeed ?? 0)).toBe(true);
-    expect(offSeasonDecline({ skatingSpeed: 2 }, 45).skatingSpeed).toBe(1);
+    expect(offSeasonDecline(r, 35)).toEqual(r);
+    expect(offSeasonDecline(r, 36)).toEqual({ skatingSpeed: 40 - 0.5 * AGING.physicalTimes, passing: 39.5 });
+    expect(offSeasonDecline(r, 43)).toEqual({ skatingSpeed: 40 - 1 * AGING.physicalTimes, passing: 39 });
+    expect(offSeasonDecline({ skatingSpeed: 1.5 }, 45).skatingSpeed).toBe(1);
+  });
+
+  it('a created player ages by his DNA: durable and tireless lasts longer and loses less (Decision 105)', () => {
+    expect(agingFor({ potential: { durability: 50, endurance: 50 } })).toEqual({ later: 0, rate: 1 });
+    const iron = agingFor({ potential: { durability: 90, endurance: 90 } });
+    const glass = agingFor({ potential: { durability: 10, endurance: 10 } });
+    expect(iron.later).toBe(4);
+    expect(glass.later).toBe(-4);
+    expect(iron.rate).toBeLessThan(1);
+    expect(glass.rate).toBeGreaterThan(1);
+    // No such ratings in the DNA: the ordinary way.
+    expect(agingFor({ potential: {} })).toEqual(ORDINARY_AGING);
+    // At 38 the iron man is still developing at the pace of a 34-year-old and loses nothing; the glass man is losing more than most.
+    expect(agePace(38, iron)).toBe(agePace(34));
+    const r = { passing: 40 };
+    expect(offSeasonDecline(r, 38, iron)).toEqual(r);
+    expect(offSeasonDecline(r, 38).passing).toBe(39.5);
+    expect(offSeasonDecline(r, 38, glass).passing ?? 0).toBeLessThan(39.5);
+    // His own profile is on him in the season, and the summer after it takes from him by it.
+    const player = created();
+    const done = simToEnd(newSeason(42, player));
+    const at = createdPlace(done);
+    if (!at) throw new Error('he is not in the season');
+    const me = done.teams[at.team]?.players[at.place];
+    expect(me?.aging).toEqual(agingFor(player.dna));
+    const banked = bankSeason(player, done);
+    const next = nextSeason(done, banked);
+    expect(next.teams[at.team]?.players[at.place]?.ratings).toEqual(offSeasonDecline(currentRatings(banked), me?.age ?? 0, me?.aging));
+    expect(next.teams[at.team]?.players[at.place]?.age).toBe((me?.age ?? 0) + 1);
   });
 
   it('next season: the same teams and players a year older, a new schedule, last season in the history; only a finished season can be followed', () => {
@@ -121,14 +147,16 @@ describe('a league that carries over (Decision 104)', () => {
     expect(second.number).toBe(2);
     expect(second.seed).not.toBe(done.seed);
     expect(seasonStage(second)).toBe('regular');
-    expect(second.games.length).toBe(30);
+    expect(second.games.length).toBe(45);
     expect(second.games.every((g) => g.result === null)).toBe(true);
     expect(standings(second).every((r) => r.played === 0)).toBe(true);
     for (const [t, team] of second.teams.entries()) {
       for (const [i, p] of team.players.entries()) {
         const before = done.teams[t]?.players[i];
         if (!before) throw new Error('missing player');
-        expect([p.first, p.last, p.number, p.face]).toEqual([before.first, before.last, before.number, before.face]);
+        expect(p.number).toBe(before.number);
+        if (before.age + 1 >= SEASON.retireAge) continue;
+        expect([p.first, p.last, p.face]).toEqual([before.first, before.last, before.face]);
         expect(p.age).toBe(before.age + 1);
         // He starts from what last season made of him, less what age took.
         expect(p.ratings).toEqual(offSeasonDecline(ratingsNow(done, t, i), before.age));
@@ -136,16 +164,16 @@ describe('a league that carries over (Decision 104)', () => {
       }
     }
     expect(second.history.length).toBe(1);
-    expect(second.history[0]).toEqual(summarize(done));
+    expect(second.history[0]).toEqual({ ...summarize(done), retired: second.history[0]?.retired });
     expect(second.history[0]).toMatchObject({ number: 1, seed: 42, champion: champion(done) });
-    expect(second.history[0]?.order.length).toBe(6);
-    expect(stageTitle(second)).toBe('Season 2  Round 1 of 10');
+    expect(second.history[0]?.order.length).toBe(10);
+    expect(stageTitle(second)).toBe('Season 2  Round 1 of 9');
   });
 
   it('rivals grow or decline: over five seasons the young rise, the old fall, and the league keeps a history of all of it', () => {
     let s = newSeason(42, null);
     const young = s.teams.flatMap((t) => t.players.map((p, i) => ({ team: t.id, place: i, age: p.age }))).filter((p) => p.age <= 21);
-    const old = s.teams.flatMap((t) => t.players.map((p, i) => ({ team: t.id, place: i, age: p.age }))).filter((p) => p.age >= 31);
+    const old = s.teams.flatMap((t) => t.players.map((p, i) => ({ team: t.id, place: i, age: p.age }))).filter((p) => p.age >= 38 && p.age <= 43);
     expect(young.length).toBeGreaterThan(0);
     expect(old.length).toBeGreaterThan(0);
     const level = (state: SeasonState, who: { team: number; place: number }[]): number => who.reduce((n, p) => n + overall(state.teams[p.team]?.players[p.place]?.ratings ?? {}), 0) / who.length;
@@ -170,6 +198,7 @@ describe('a league that carries over (Decision 104)', () => {
     const at = createdPlace(second);
     if (!at) throw new Error('he is not in the next season');
     const me = second.teams[at.team]?.players[at.place];
+    // At his age the summer takes nothing yet.
     expect(me?.ratings).toEqual(currentRatings(banked));
     expect(me?.potential).toEqual(player.dna.potential);
     expect(me?.faster).toEqual(done.teams[at.team]?.players[at.place]?.faster);
@@ -180,10 +209,48 @@ describe('a league that carries over (Decision 104)', () => {
     expect(without.createdId).toBe(null);
     expect(createdPlace(without)).toBe(null);
     expect(without.teams[at.team]?.players[at.place]?.last).toBe('Rhodes');
+    expect(without.teams[at.team]?.players[at.place]?.aging).toEqual(agingFor(player.dna));
     // The second season counts once too.
     const twice = bankSeason(banked, simToEnd(second));
     expect(twice.career?.seasons.length).toBe(2);
     expect(bankSeason(twice, simToEnd(second))).toBe(twice);
+  });
+
+  it('retirement and rookies (Decision 105): at 50 a player is done; a rookie of 19 to 22 takes his number, raw but with room to grow', () => {
+    let s = newSeason(42, null);
+    let seen = 0;
+    for (let year = 1; year <= 8; year++) {
+      const done = simToEnd(s);
+      const next = nextSeason(done, null);
+      const gone = next.history[next.history.length - 1]?.retired ?? [];
+      for (const [t, team] of next.teams.entries()) {
+        for (const [i, p] of team.players.entries()) {
+          const before = done.teams[t]?.players[i];
+          if (!before) throw new Error('missing player');
+          expect(p.age).toBeLessThan(SEASON.retireAge);
+          if (before.age + 1 < SEASON.retireAge) continue;
+          seen++;
+          // A new man in the same sweater.
+          expect(p.number).toBe(before.number);
+          expect(`${p.first} ${p.last}`).not.toBe(`${before.first} ${before.last}`);
+          expect(p.age >= SEASON.rookieAges[0] && p.age <= SEASON.rookieAges[1]).toBe(true);
+          expect(Object.keys(p.ratings).sort()).toEqual(Object.keys(before.ratings).sort());
+          for (const key of Object.keys(p.ratings) as (keyof typeof p.ratings)[]) {
+            const room = (p.potential[key] ?? 0) - (p.ratings[key] ?? 0);
+            expect(room >= SEASON.rookieHeadroom[0] && room <= SEASON.rookieHeadroom[1]).toBe(true);
+          }
+          expect(gone.some((g) => g.team === t && g.age === before.age && g.rookie.endsWith(p.last))).toBe(true);
+        }
+      }
+      // Nobody shares a name after the newcomers arrive.
+      const names = next.teams.flatMap((t) => t.players.map((p) => `${p.first} ${p.last}`));
+      expect(new Set(names).size).toBe(names.length);
+      expect(nextSeason(done, null)).toEqual(next);
+      s = next;
+    }
+    // League players start aged up to 46: within eight seasons some have retired.
+    expect(seen).toBeGreaterThan(0);
+    expect(retiredLine(s).length * 6).toBeLessThanOrEqual(206);
   });
 
   it('a league saves and loads whole across seasons, and a version 2 save is brought up to date', () => {

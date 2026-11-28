@@ -2,6 +2,34 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.24.0 - 2026-11-28 - Ten teams, retirement at 50, rookies, and your own player ages
+
+297 tests. Creative director: retire at 50 with rookies of 19 to 22; your own player ages "depending on DNA"; goalie spread stays, "let's test"; "10 teams per league" (Decision 105).
+
+### Added
+- **Ten teams.** A new league has ten placeholder teams (Oranges, Purples, Greys and Teals join the six). Each team plays every other once: **nine games**, five games a round, then the top four play off as before.
+- **Retirement at 50.** A league player who would turn 50 hangs them up after the season. **A rookie of 19 to 22 takes his sweater number:** raw (ratings around 25) but with more room to grow than most (ceilings 8 to 22 above). The season screen says who retired.
+- **A beer league's ages.** League players now start aged 19 to 46. Development slows at 25, 30 and 36; from 36 a summer takes half a point off every rating, from 43 a whole point; legs and reflexes lose twice as much.
+- **Your own player ages, by his DNA.** The mean of his durability and endurance ceilings is his longevity: each ten points above 50 pushes every age above a year later (up to four), each ten below a year earlier, and a summer takes less from the durable (half at 99) and more from the fragile. He does not retire.
+
+### Changed
+- The season screen fits ten teams: tighter rows, five scoring leaders, a line under fourth place.
+- Home and away are balanced: every team has four or five home games.
+- Goalie spread: unchanged, for hands-on testing.
+
+### Measured (ten teams, 24 simulated seasons)
+- The league holds its level: mean team rating 29.9 in season 1, 28.8 at its lowest (season 8), 33.0 in season 24; average age 33 to 37; best team about 34 to 37, worst 23 to 27. The first players retire after season 4; one to five a year after that.
+
+### Saves
+- No change of format: a league already in progress keeps its six teams and its schedule, and gets retirement and the new ages from its next season. A career's ratings may now fall below where the player started, never below 1.
+
+### Known issues
+- Nine games is my reading of "ten teams" (the six-team season was ten games). Home and away against everyone would be eighteen.
+- Still the top four of ten in the playoffs.
+- A rookie simply appears: no draft, no choice, no scouting. Your team's rookies are picked for you.
+- Between seasons your player's Create a Player screen shows his ratings before the summer's loss; the loss shows once the next season is under way and finished.
+- All numbers are starting values.
+
 ## 0.23.0 - 2026-11-28 - Ratings are everything: goalies, a league that carries over, age
 
 295 tests. Creative director: the development pace is right; "yes, rivals grow or decline"; "ratings are everything and need to affect performance on ice, even with goalies: not all goalies are the same" (Decision 104).

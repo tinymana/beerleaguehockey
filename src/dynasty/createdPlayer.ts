@@ -85,7 +85,7 @@ export interface CreatedPlayer {
 
 /** A created player's record of finished seasons. Only ever added to. */
 export interface PlayerCareer {
-  /** His ratings now: where he started plus what he has gained, never past his ceilings. */
+  /** His ratings now: where he started, plus what he has gained, less what age has taken; never past his ceilings. */
   ratings: Ratings;
   /** The seasons already counted, by seed, so none is counted twice. */
   seasons: number[];
@@ -99,7 +99,7 @@ export function currentRatings(player: CreatedPlayer): Ratings {
   return { ...(player.career?.ratings ?? player.dna.start) };
 }
 
-/** Read a career back, holding every rating between where he started and his ceiling. Anything unreadable is no career. */
+/** Read a career back, holding every rating between 1 and his ceiling. Anything unreadable is no career. */
 export function repairCareer(raw: unknown, dna: PlayerDNA): PlayerCareer | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Partial<PlayerCareer>;
@@ -109,7 +109,8 @@ export function repairCareer(raw: unknown, dna: PlayerDNA): PlayerCareer | undef
     const from = dna.start[key] ?? 0;
     const ceiling = Math.max(from, dna.potential[key] ?? from);
     const v = (r.ratings as Ratings)[key];
-    ratings[key] = typeof v === 'number' && Number.isFinite(v) ? Math.min(ceiling, Math.max(from, v)) : from;
+    // Age can take him below where he started (Decision 105), never below 1 or above his ceiling.
+    ratings[key] = typeof v === 'number' && Number.isFinite(v) ? Math.min(ceiling, Math.max(1, v)) : from;
   }
   const count = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
   return { ratings, seasons: r.seasons.filter((s): s is number => Number.isInteger(s)), games: count(r.games), goals: count(r.goals), assists: count(r.assists) };

@@ -7,12 +7,12 @@ import { GAME_HEIGHT, GAME_WIDTH, SCENES, UI } from './config';
 import { loadCreatedPlayers, saveCreatedPlayers } from './createdPlayerStore';
 import { Edge, readPad } from './padInput';
 import { addText, fontText } from './pixelFont';
-import { STANDINGS_HEAD, developmentLines, historyLines, lastResults, leagueLine, nextLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
+import { STANDINGS_HEAD, developmentLines, historyLines, lastResults, leagueLine, nextLine, retiredLine, scorerLines, stageTitle, standingsLines } from './seasonGame';
 import { loadSeason, saveSeason } from './seasonStore';
 import { seasonPlay, tuningPanel } from './session';
 import { setTitleArtVisible } from './stage';
 import type { CreatedPlayer } from '../dynasty/createdPlayer';
-import { SEASON, bankSeason, newSeason, nextSeason, nextUserGame, recordResult, seasonStage, simulateGame } from '../dynasty/season';
+import { PLACEHOLDER_TEAMS, SEASON, bankSeason, newSeason, nextSeason, nextUserGame, recordResult, regularRounds, seasonStage, simulateGame } from '../dynasty/season';
 import type { SeasonState } from '../dynasty/season';
 
 type Command = 'play' | 'sim' | 'next' | 'new' | 'confirm' | 'back';
@@ -31,6 +31,8 @@ export class SeasonScene extends Phaser.Scene {
   /** "New season" asks once more before it throws a season in progress away. */
   private confirming = false;
   private texts: Phaser.GameObjects.BitmapText[] = [];
+  /** The line under the last playoff place. */
+  private rule: Phaser.GameObjects.Graphics | null = null;
   private menu: Phaser.GameObjects.BitmapText[] = [];
   private readonly padUp = new Edge();
   private readonly padDown = new Edge();
@@ -92,18 +94,21 @@ export class SeasonScene extends Phaser.Scene {
   /** Throw the words away and write the screen again from the season as it stands. */
   private draw(): void {
     for (const t of [...this.texts, ...this.menu]) t.destroy();
+    this.rule?.destroy();
+    this.rule = null;
     this.texts = [];
     this.menu = [];
     const s = this.state;
     this.line(LEFT, 11, 'Season', UI.gold);
     if (!s) {
       this.line(GAME_WIDTH - LEFT, 11, 'No season yet', UI.ice).setOrigin(1, 0);
-      const teams = 6;
-      const rounds = (teams - 1) * SEASON.meetings;
+      const teams = PLACEHOLDER_TEAMS.length;
+      const rounds = regularRounds(teams);
       [
         `${teams} teams, ${rounds} games each, then the top ${SEASON.playoffTeams} play off:`,
         'semifinals and a final, one game each. Then the same',
-        'league goes again next season, everyone a year older.',
+        'league goes again next season, everyone a year older:',
+        `the young improve, the old slow down and retire at ${SEASON.retireAge}.`,
         '',
         "You play your team's games. The others are simulated.",
         'Standard rules: 3:00 periods, 2:00 overtime, shootout.',
@@ -113,40 +118,46 @@ export class SeasonScene extends Phaser.Scene {
         '',
         'Team names and colours are placeholders.',
       ].forEach((text, i) => this.line(LEFT, 40 + i * 12, text, text.startsWith('Your player') ? UI.gold : UI.ice));
-      if (this.warning) this.line(LEFT, 176, this.warning.slice(0, 74), UI.red);
+      if (this.warning) this.line(LEFT, 190, this.warning.slice(0, 74), UI.red);
       this.commands = ['new', 'back'];
     } else {
       this.line(GAME_WIDTH - LEFT, 11, stageTitle(s), UI.ice).setOrigin(1, 0);
-      // Standings, the player's team in gold, a rule under the last playoff place.
+      // Standings, the player's team in gold, a gap and a rule under the last playoff place.
+      const rows = standingsLines(s);
       this.line(LEFT, 32, STANDINGS_HEAD, UI.ice);
-      standingsLines(s).forEach((row, i) => this.line(LEFT, 44 + i * 11 + (i >= SEASON.playoffTeams ? 6 : 0), row.text, row.team === s.userTeam ? UI.gold : UI.white));
-      // The top four make the playoffs.
-      this.line(LEFT, 44 + SEASON.playoffTeams * 11 - 1, '- - - - - - - - - - - - - - - - - -', UI.dim);
-      this.line(RIGHT, 44 + SEASON.playoffTeams * 11 - 1, `Top ${SEASON.playoffTeams} make the playoffs`, UI.dim);
-      // Scoring leaders.
-      this.line(LEFT, 124, 'Scoring leaders', UI.ice);
-      const leaders = scorerLines(s, 6);
-      leaders.forEach((row, i) => this.line(LEFT, 136 + i * 11, row.text, row.mine ? UI.gold : UI.white));
-      if (leaders.length === 0) this.line(LEFT, 136, 'Nobody has scored yet.', UI.dim);
+      rows.forEach((row, i) => this.line(LEFT, 44 + i * 10 + (i >= SEASON.playoffTeams ? 4 : 0), row.text, row.team === s.userTeam ? UI.gold : UI.white));
+      this.rule = this.add.graphics();
+      this.rule.lineStyle(1, UI.blue, 1).lineBetween(LEFT, 44 + SEASON.playoffTeams * 10 + 0.5, LEFT + 222, 44 + SEASON.playoffTeams * 10 + 0.5);
+      // Scoring leaders: as many as fit under the table.
+      const under = 44 + rows.length * 10 + 14;
+      this.line(LEFT, under, 'Scoring leaders', UI.ice);
+      const leaders = scorerLines(s, Math.max(3, Math.floor((216 - under - 12) / 10)));
+      leaders.forEach((row, i) => this.line(LEFT, under + 12 + i * 10, row.text, row.mine ? UI.gold : UI.white));
+      if (leaders.length === 0) this.line(LEFT, under + 12, 'Nobody has scored yet.', UI.dim);
       // The latest results, on the right.
       const last = lastResults(s);
       this.line(RIGHT, 32, last.title || 'No games played yet', UI.ice);
-      last.lines.forEach((text, i) => this.line(RIGHT, 44 + i * 11, text));
-      this.line(RIGHT, 104, 'Placeholder team names', UI.dim);
+      last.lines.forEach((text, i) => this.line(RIGHT, 44 + i * 10, text));
+      this.line(RIGHT, 100, `Top ${SEASON.playoffTeams} make the playoffs`, UI.dim);
+      this.line(RIGHT, 110, 'Placeholder team names', UI.dim);
       // The created player's season: his line, his overall and what has grown most (Decision 103).
       const progress = developmentLines(s);
       if (progress.length) {
-        this.line(RIGHT, 124, 'Your player', UI.ice);
-        progress.forEach((text, i) => this.line(RIGHT, 136 + i * 11, text, i === 0 ? UI.gold : UI.white));
+        this.line(RIGHT, 126, 'Your player', UI.ice);
+        progress.forEach((text, i) => this.line(RIGHT, 138 + i * 10, text, i === 0 ? UI.gold : UI.white));
       }
       // What is next.
-      this.line(LEFT, 212, nextLine(s), UI.gold);
+      this.line(LEFT, 224, nextLine(s), UI.gold);
       const mine = nextUserGame(s);
-      // The league's past, bottom right.
+      // The league's past, bottom right: the last seasons, who has just retired, and how old the league is.
       const past = historyLines(s, 3);
-      this.line(RIGHT, 232, past.length ? 'Past seasons' : leagueLine(s), past.length ? UI.ice : UI.dim);
-      past.forEach((text, i) => this.line(RIGHT, 244 + i * 11, text));
-      if (past.length) this.line(RIGHT, 244 + past.length * 11, leagueLine(s), UI.dim);
+      this.line(RIGHT, 206, past.length ? 'Past seasons' : leagueLine(s), past.length ? UI.ice : UI.dim);
+      past.forEach((text, i) => this.line(RIGHT, 218 + i * 10, text));
+      if (past.length) {
+        this.line(RIGHT, 218 + past.length * 10 + 2, leagueLine(s), UI.dim);
+        const gone = retiredLine(s);
+        if (gone) this.line(RIGHT, 218 + past.length * 10 + 12, gone, UI.dim);
+      }
       const over = seasonStage(s) === 'complete';
       const fresh: Command = this.confirming ? 'confirm' : 'new';
       this.commands = mine ? ['play', 'sim', fresh, 'back'] : over ? ['next', fresh, 'back'] : [fresh, 'back'];
@@ -159,7 +170,7 @@ export class SeasonScene extends Phaser.Scene {
     this.shape = shape;
     this.at = Math.min(this.at, this.commands.length - 1);
     this.commands.forEach((c, i) => {
-      const t = addText(this, LEFT, 232 + i * 13, '').setInteractive({ useHandCursor: true });
+      const t = addText(this, LEFT, 238 + i * 12, '').setInteractive({ useHandCursor: true });
       t.on('pointerover', () => this.select(i));
       t.on('pointerdown', () => {
         this.select(i);
