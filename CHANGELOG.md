@@ -4,28 +4,29 @@ Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
 ## 0.27.0 - 2026-12-24 - Flowing skating
 
-325 tests. Creative director: "movement is still really bad ice movement should be less rigid sraight line and more smooth and flowing" (Decision 112).
+327 tests. Creative director: "movement is still really bad ice movement should be less rigid sraight line and more smooth and flowing" (Decision 112); "slide stops are a huge thing in hockey and needs to be considered" (Decision 113).
 
 ### What was wrong
 Measured over 12 games: skaters spent **48% of their time exactly on one of eight ruler lines** (chance alone is 9%), jerked to a halt 16 times a minute each, and turned by sliding from one line to the next while the body snapped round. Everyone froze at a whistle and then appeared at the faceoff.
 
 ### Changed
-- **Skating is a curve.** A skater leans in, the turn builds, he carves round keeping his speed, and comes out of it gradually; the faster he goes the wider the turn. Pushed back the way he came he digs in, swings round and goes. Let go in a turn and it runs out. (`src/match/sim/skating.ts`; `edgeGrip` is new in the tuning panel.)
-- **It answers about as quickly as before:** 80% of top speed in 0.37 s (was 0.35), a 45 degree cut in 0.27 s (0.28), a right-angle turn in 0.33 s (0.30), going back the other way in 0.48 s (0.53). The last of his top speed takes longer to find (95% in 0.58 s, was 0.40). He comes out of a right-angle turn at 146 px/s, was 129.
+- **Skating is a curve.** A skater leans in, the turn builds, he carves round keeping his speed, and comes out of it gradually; the faster he goes the wider the turn. Let go in a turn and it runs out. (`src/match/sim/skating.ts`; `edgeGrip` is new in the tuning panel.)
+- **Hockey stops.** Pull straight back at speed and he snaps his hips across, both skates slide sideways throwing snow, and he pushes off hard the other way: from full speed about eight feet of slide in a third of a second, and moving well the other way in half a second. Let go in the middle and he slides on. Back at an angle, or slowly, he curls round instead. Better agility stops shorter; a hard stop at speed can still put a poor skater on the ice. The computer stops and goes too (about four times a minute each in silver, more in gold, fewer in bronze), a carrier in silver and gold sometimes pulls up and lets a checker slide by, and most of the ice stops in a spray at the whistle. The stop leaves the ice scraped, and has its own sound.
+- **It answers about as quickly as before:** 80% of top speed in 0.37 s (was 0.35), a 45 degree cut in 0.27 s (0.28), a right-angle turn in 0.33 s (0.30), going back the other way in 0.52 s (0.53). The last of his top speed takes longer to find (95% in 0.58 s, was 0.40). He comes out of a right-angle turn at 146 px/s, was 129.
 - **Gamepad and touch sticks skate any direction**, not eight, and a light push is an easy pace. Keys are still eight directions, joined by curves.
 - **The computer skates the same way.** Players ease into their places and keep pace with the play, carriers weave and swerve round people, chasers take an angle, nobody skates into a net, and defenders back up facing the play.
 - **After a whistle everyone skates to his place** for the faceoff, and the camera strolls over with them.
 - **Bodies (2.5D rink):** longer strides that ease off at speed, gliding, crossovers in turns, deeper lean, skating backwards, and every pose grows out of the last one. The camera has weight.
 - A wobble costs its speed over its length instead of all at once.
 
-### Measured (computer against computer, a game; 40 to 60 games now, 12 before)
+### Measured (computer against computer, a game; 40 games now, 12 before)
 | Level | Goals (was) | Shots | Falls | Collisions | Time on the eight lines (was) | Time curving (was) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Bronze | 5.6 (5.2) | 62 | 77 | 7 | 12% (41%) | 67% (49%) |
-| Silver | 8.4 (8.4) | 68 | 20 | 5 | 13% (48%) | 71% (43%) |
-| Gold | 10.3 (11.8) | 73 | 3 | 23 | 13% (52%) | 74% (39%) |
+| Bronze | 5.5 (5.2) | 68 | 82 | 5 | 12% (41%) | 68% (49%) |
+| Silver | 8.8 (8.4) | 66 | 20 | 6 | 12% (48%) | 72% (43%) |
+| Gold | 9.7 (11.8) | 70 | 3 | 24 | 12% (52%) | 74% (39%) |
 
-`npx vite-node scripts/measure_play.ts 40` prints these. Kept there with starting values: how loosely the computer throws the puck at the net (`wild`), the chance of a slip in a hard turn, and the closing speed that counts as a collision. Goalies are untouched. Shots in silver and gold are down from 82 and 92; penalties from about 11 a game to 7.
+`npx vite-node scripts/measure_play.ts 40` prints these. Kept there with starting values: how loosely the computer throws the puck at the net (`wild`), how often he pulls up (`pullUp`), the chance of a slip in a hard turn, and the closing speed that counts as a collision. Goalies are untouched. Shots in silver and gold are down from 82 and 92; penalties from about 11 a game to 7.
 
 ### Known issues
 - Not felt by hand on a real keyboard at full speed, gamepad, phone or graphics card: the feel is measured, not played.

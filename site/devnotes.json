@@ -4,11 +4,15 @@
     {
       "version": "0.27.0",
       "date": "2026-12-24",
-      "title": "Flowing skating",
+      "title": "Flowing skating and hockey stops",
       "items": [
         {
           "tag": "improved",
           "text": "Skating rebuilt: players carve real curves, lean into turns, cross over, glide and come about, instead of sliding along straight lines."
+        },
+        {
+          "tag": "new",
+          "text": "Hockey stops: pull straight back at speed to slide sideways in a spray of snow, then explode out the other way."
         },
         {
           "tag": "improved",

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { quantize8, stickMove } from '../src/match/sim/input';
 import { RINK, netBox } from '../src/match/sim/rink';
+import { modsFromRatings } from '../src/match/sim/skaterMods';
 import { SIM_DT, SkatingSim } from '../src/match/sim/skatingSim';
+import type { SimEvent } from '../src/match/sim/skatingSim';
 import type { SimInput } from '../src/match/sim/input';
 import { roundNet } from '../src/match/sim/teamAi';
 import { cloneTuning } from '../src/match/sim/tuning';
@@ -56,14 +58,70 @@ describe('flowing skating (Decision 112)', () => {
     expect(width(1)).toBeGreaterThan(width(0.25) * 1.5);
   });
 
-  it('coming about is one movement: he digs in, swings round and is away again in about half a second without stopping dead', () => {
+  it('a hockey stop: pushed straight back at speed he goes sideways, slides on the way he was going, and is away again', () => {
     const sim = alone();
     track(sim, hold(0, -1), 1);
-    const back = track(sim, hold(0, 1), 0.8);
-    expect(Math.min(...back.map((p) => p.speed))).toBeGreaterThan(15);
-    const away = back.findIndex((p) => Math.sin(p.way) * p.speed > 100);
-    expect(away * SIM_DT).toBeGreaterThan(0.25);
-    expect(away * SIM_DT).toBeLessThan(0.65);
+    const y = sim.skater.y;
+    let slid = 0;
+    const events: SimEvent[] = [];
+    const seen: { slide: number; speed: number; way: number; facing: number }[] = [];
+    for (let i = 0; i < 48; i++) {
+      events.push(...sim.step(hold(0, 1)));
+      slid = Math.max(slid, y - sim.skater.y);
+      const { slide, vx, vy, facing } = sim.skater;
+      seen.push({ slide, speed: Math.hypot(vx, vy), way: Math.atan2(vy, vx), facing });
+    }
+    const slide = seen.filter((q) => q.slide !== 0);
+    // About a third of a second of it, in a straight line, across his skates, from full speed to next to nothing.
+    expect(slide.length * SIM_DT).toBeGreaterThan(0.22);
+    expect(slide.length * SIM_DT).toBeLessThan(0.45);
+    for (const q of slide) expect(Math.abs(wrap(q.way + Math.PI / 2))).toBeLessThan(0.2);
+    for (const q of slide.slice(9)) expect(Math.abs(Math.sin(q.facing - q.way))).toBeGreaterThan(0.95);
+    expect(slide[slide.length - 1]?.speed).toBeLessThan(40);
+    // He slides six to eleven feet (four px to the foot), and it is one stop.
+    expect(slid).toBeGreaterThan(24);
+    expect(slid).toBeLessThan(44);
+    expect(events.filter((e) => e.type === 'stop')).toHaveLength(1);
+    // Then off his loaded edges the other way: moving well within six tenths of a second of pulling back.
+    const away = seen.findIndex((q) => Math.sin(q.way) * q.speed > 100);
+    expect(away).toBeGreaterThan(0);
+    expect(away * SIM_DT).toBeLessThan(0.6);
+  });
+
+  it('slow, or not straight back, he comes round in a curl instead; and letting go in a stop lets him slide on', () => {
+    const slow = alone();
+    track(slow, hold(0, -1), 0.12);
+    track(slow, hold(0, 1), 0.1);
+    expect(slow.skater.slide).toBe(0);
+    const across = alone();
+    track(across, hold(0, -1), 1);
+    for (let i = 0; i < 30; i++) {
+      across.step(hold(Math.SQRT1_2, Math.SQRT1_2));
+      expect(across.skater.slide).toBe(0);
+    }
+    const eased = alone();
+    track(eased, hold(0, -1), 1);
+    track(eased, hold(0, 1), 0.12);
+    expect(eased.skater.slide).not.toBe(0);
+    const [after] = track(eased, IDLE, 0.05);
+    expect(eased.skater.slide).toBe(0);
+    expect(after?.speed).toBeGreaterThan(80);
+  });
+
+  it('the better his edges the shorter he stops', () => {
+    const length = (agility: number): number => {
+      const sim = alone();
+      sim.setSkaterMods(0, modsFromRatings({ agility }));
+      track(sim, hold(0, -1), 1);
+      const y = sim.skater.y;
+      let least = y;
+      for (let i = 0; i < 60; i++) {
+        sim.step(hold(0, 1));
+        least = Math.min(least, sim.skater.y);
+      }
+      return y - least;
+    };
+    expect(length(10)).toBeGreaterThan(length(90) * 1.3);
   });
 
   it('let go in a turn, the turn runs out; it does not stop dead', () => {
@@ -104,9 +162,9 @@ describe('flowing skating (Decision 112)', () => {
     sim.demo = true;
     sim.setLevel('silver');
     sim.setTeams(true, true, 5);
-    const n = { going: 0, ruler: 0, backwards: 0 };
+    const n = { going: 0, ruler: 0, backwards: 0, stops: 0 };
     for (let i = 0; i < 60 * 100; i++) {
-      sim.step(IDLE);
+      n.stops += sim.step(IDLE).filter((e) => e.type === 'stop').length;
       if (sim.match?.phase !== 'play') continue;
       for (const s of sim.skaters) {
         const speed = Math.hypot(s.vx, s.vy);
@@ -118,6 +176,9 @@ describe('flowing skating (Decision 112)', () => {
       }
     }
     expect(n.ruler / n.going).toBeLessThan(0.2);
+    // And they stop hard too, now and then: not never, and not all the time (ten skaters, a hundred seconds).
+    expect(n.stops).toBeGreaterThan(20);
+    expect(n.stops).toBeLessThan(160);
     expect(n.backwards / n.going).toBeGreaterThan(0.01);
     expect(n.backwards / n.going).toBeLessThan(0.3);
   });

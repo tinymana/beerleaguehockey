@@ -45,13 +45,19 @@ export interface Skater extends Body {
   /** 0 attacks the top net, 1 the bottom net. */
   team: 0 | 1;
   role: Role;
-  /** How hard he is turning (radians a second), and whether he is digging in to stop or come about (skating.ts). */
+  /** How hard he is turning (radians a second), which way round his body is in a hockey stop (0 when he is not in one), seconds into it, and seconds left of the push out of it (skating.ts). */
   turn: number;
-  digging: boolean;
+  slide: -1 | 0 | 1;
+  slid: number;
+  launch: number;
   /** Computer-controlled skaters only: he is backing up, facing the puck. */
   aiBack: boolean;
   /** Computer-controlled skaters only: he is his side's man on the puck. */
   aiChase: boolean;
+  /** Computer-controlled skaters only: ticks he keeps a hockey stop on. */
+  aiStop: number;
+  /** Computer-controlled skaters only: ticks before he will stop hard again of his own accord; until then he curls. */
+  aiCurl: number;
   /** Was a direction held on the last step? (For the stride animation.) */
   pushing: boolean;
   /** Button states on the last step, to tell a press from a hold. */
@@ -128,6 +134,7 @@ export type SimEvent =
   | { type: 'post'; end: RinkEnd }
   | { type: 'crossbar'; end: RinkEnd }
   | { type: 'over'; end: RinkEnd }
+  | { type: 'stop'; skater: number; speed: number }
   | { type: 'boards'; speed: number }
   | { type: 'pickup'; team: 0 | 1 }
   | { type: 'pass'; team: 0 | 1 }
@@ -263,7 +270,7 @@ export class SkatingSim {
       x, y, vx: 0, vy: 0,
       facing: team === 0 ? -Math.PI / 2 : Math.PI / 2,
       hasPuck: false, charge: 0, pickupCooldown: 0, stride: 0,
-      index, team, role, turn: 0, digging: false, aiBack: false, aiChase: false, pushing: false, shootHeld: false, passHeld: false, pokeCooldown: 0,
+      index, team, role, turn: 0, slide: 0, slid: 0, launch: 0, aiBack: false, aiChase: false, aiStop: 0, aiCurl: 0, pushing: false, shootHeld: false, passHeld: false, pokeCooldown: 0,
       possessTick: -1000, shotTick: -1000, aiHold: 0, aiSide: 1, aiWait: 0, aiStill: 0, aiDodge: 0, aiCheck: 0,
       out: false, down: 0, lock: 0, checkHeld: false, checkTime: 0, checked: false, checkCooldown: 0, windup: 0, aimX: 0, aimY: 0, toBox: false, mods: NO_MODS,
       skill: ORDINARY_SKILL, fell: 0, wobble: 0, steady: 0, jarred: 0, burst: 0, burstWait: 0,
@@ -596,6 +603,15 @@ export class SkatingSim {
     this.events.push({ type: 'burst', skater: s.index });
   }
 
+  private nearestFoe(s: Skater): Skater | null {
+    let best: Skater | null = null;
+    for (const o of this.skaters) {
+      if (o.team === s.team || o.out) continue;
+      if (!best || Math.hypot(o.x - s.x, o.y - s.y) < Math.hypot(best.x - s.x, best.y - s.y)) best = o;
+    }
+    return best;
+  }
+
   private stepSkater(s: Skater, input: SimInput, dt: number): void {
     const t = this.tuning;
     const mods = s.mods;
@@ -623,10 +639,17 @@ export class SkatingSim {
     const ix = input.moveX;
     const iy = input.moveY;
 
-    skate(s, { x: ix, y: iy, effort: input.effort ?? 1, face: input.face }, {
-      top, push: s.wobble > 0 ? 0 : t.acceleration * mods.accel * push, brake: t.deceleration, steer: t.turnResponse * mods.turn, grip: t.edgeGrip * mods.turn,
+    const stopping = s.slide !== 0;
+    const pace = Math.hypot(s.vx, s.vy);
+    // Which way he opens up in a stop: toward the play. A man with the puck turns his back to the nearest check.
+    const watch = s.hasPuck ? this.nearestFoe(s) : this.puck;
+    const open = watch && s.vx * (watch.y - s.y) - s.vy * (watch.x - s.x) > 0 !== s.hasPuck ? 1 : -1;
+    skate(s, { x: ix, y: iy, effort: input.effort ?? 1, face: input.face, stop: input.stop, curl: input.curl, open }, {
+      top, push: s.wobble > 0 ? 0 : t.acceleration * mods.accel * push, brake: t.deceleration * mods.turn, steer: t.turnResponse * mods.turn, grip: t.edgeGrip * mods.turn,
       friction: t.iceFriction, rest: FEEL.restSpeed,
     }, dt);
+    if (s.slide !== 0 && !stopping) s.aiCurl = Math.round(AI.betweenStops * 60);
+    if (s.slide !== 0 && !stopping) this.events.push({ type: 'stop', skater: s.index, speed: pace });
 
     const prevX = s.x;
     const prevY = s.y;
@@ -1211,8 +1234,9 @@ export class SkatingSim {
       for (const s of this.skaters.filter((o) => o.team === team && places.has(o.index))) {
         const spot = places.get(s.index) as { x: number; y: number; draws: boolean };
         if (spot.draws) m.taker[team] = s.index;
-        s.turn = 0;
+        [s.turn, s.slide, s.launch] = [0, 0, 0];
         s.aiBack = false;
+        s.aiStop = 0;
         s.x = spot.x;
         s.y = spot.y;
         s.vx = 0;
@@ -1361,7 +1385,9 @@ export class SkatingSim {
         if (!s.toBox) {
           const place = places.get(s.index);
           const wait = m.reason === 'goal' ? (m.goals[m.goals.length - 1]?.team === s.team ? MATCH.celebrate : MATCH.dejected) : MATCH.coast;
-          const go = place && since > wait + (s.index % 5) * 0.09 ? this.toPlace(s, place, m.dot) : NO_INPUT;
+          // At the whistle most of them pull up in a spray of snow; the rest let it run.
+          const pull = m.reason !== 'goal' && since < 0.7 && (s.index * 7 + Math.round(m.dot.y)) % 3 !== 0 ? { ...NO_INPUT, stop: true } : NO_INPUT;
+          const go = place && since > wait + (s.index % 5) * 0.09 ? this.toPlace(s, place, m.dot) : pull;
           if (place && !s.out && Math.hypot(place.x - s.x, place.y - s.y) > 7) gathering = true;
           this.stepSkater(s, go, dt);
           continue;

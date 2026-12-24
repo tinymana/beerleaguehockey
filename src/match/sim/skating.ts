@@ -3,8 +3,12 @@
  *
  * He is always travelling somewhere, and he bends that travel: he leans in, the turn builds, he carves round on his
  * edges keeping his speed, and he comes out of it gradually. The faster he goes the wider the turn. Speed comes in
- * strides that bite hard at first and ease off near the top. Pushed back the way he came, he digs in, swings round
- * and goes. With nothing held he glides, and a turn he was in unwinds instead of stopping dead.
+ * strides that bite hard at first and ease off near the top. With nothing held he glides, and a turn he was in unwinds
+ * instead of stopping dead.
+ *
+ * Pushed straight back the way he came at speed, he makes a hockey stop (creative director, Dec 24: "slide stops are a
+ * huge thing in hockey"): hips snap round, both skates go sideways across the ice, he slides on, throwing snow, and with
+ * his weight loaded over his edges he pushes off hard the other way.
  *
  * Pure arithmetic. The feel is in `Tuning` (edgeGrip, turnResponse) and `CARVE`; all starting values.
  */
@@ -25,8 +29,28 @@ export const CARVE = {
   trickle: 0.07,
   /** A turn at the limit of his edges costs this share of his top speed. */
   scrub: 0.2,
-  /** Pushed this far (radians) off the way he is going, he digs his edges in until he has come round enough. */
-  dig: 2.15,
+  /**
+   * The hockey stop. It starts when he is pushed this far (radians) off the way he is going, above this speed, and he
+   * stays in it until he is pushed less than `slideHold` off it or is down to `slideDone`.
+   */
+  slide: 2.45,
+  slideFrom: 58,
+  slideHold: 1.75,
+  slideDone: 24,
+  /** How far round his body goes from the way he is sliding (radians), and how fast his hips get there (radians a second). */
+  sideways: 1.4,
+  hips: 15,
+  /** The edges take this long (seconds) to bite, from this share of the brake to all of it: he slides, then he stops. */
+  biteTime: 0.16,
+  biteFrom: 0.3,
+  /** He still drifts a little toward where he wants to go (radians a second). */
+  slideDrift: 0.7,
+  /** Out of a stop he is loaded up: this long, his push is this much harder, and he can use it before he has turned round. */
+  launchTime: 0.3,
+  launchPush: 1.6,
+  launchBite: 0.7,
+  /** Coming back on himself in a curl costs him this share of a full brake. */
+  curl: 0.45,
   /** Slowing down to a gentler pace than he is going, px/s2: standing up out of the stride, not a stop. */
   settle: 210,
   /** How quickly his body comes round to where he is going (1/s, and never faster than so many radians a second), and how far it leads into the turn (radians). */
@@ -44,8 +68,12 @@ export interface OnEdges {
   facing: number;
   /** How hard he is turning, radians a second: positive is clockwise on the screen. */
   turn: number;
-  /** Digging in to stop or come about. */
-  digging: boolean;
+  /** In a hockey stop: which way his body has gone round from the way he is sliding (1 clockwise on the screen), or 0. */
+  slide: -1 | 0 | 1;
+  /** Seconds he has been sliding. */
+  slid: number;
+  /** Seconds left of the push-off out of a stop. */
+  launch: number;
 }
 
 export interface Stride {
@@ -56,6 +84,12 @@ export interface Stride {
   effort: number;
   /** Where he looks while he goes (radians), when that is not where he is going: a defender backing up. */
   face?: number | undefined;
+  /** Stop, whatever the direction: a hockey stop if he is going fast enough for one. */
+  stop?: boolean | undefined;
+  /** Come about in a tight curl rather than a stop. */
+  curl?: boolean | undefined;
+  /** Which way he would rather turn his body in a stop, when nothing else decides it. */
+  open?: -1 | 1 | undefined;
 }
 
 export interface Legs {
@@ -76,13 +110,38 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 export function skate(s: OnEdges, want: Stride, legs: Legs, dt: number): void {
   let speed = Math.hypot(s.vx, s.vy);
   let way = speed > 0.001 ? Math.atan2(s.vy, s.vx) : s.facing;
-  s.digging = false;
+  if (s.launch > 0) s.launch = Math.max(0, s.launch - dt);
+
+  // ---- the hockey stop
+  const held = want.x !== 0 || want.y !== 0;
+  const against = held ? wrap(Math.atan2(want.y, want.x) - way) : 0;
+  const asked = want.stop === true || (held && !want.curl && Math.abs(against) > (s.slide ? CARVE.slideHold : CARVE.slide));
+  if (!s.slide && asked && speed > CARVE.slideFrom) {
+    // Round the way he is already turning, or the shorter way to where he is off to, or the way that suits him.
+    s.slide = Math.abs(s.turn) > 0.8 ? (s.turn > 0 ? 1 : -1) : held && Math.abs(against) < 2.9 ? (against > 0 ? 1 : -1) : (want.open ?? 1);
+    s.slid = 0;
+  }
+  if (s.slide && asked && speed > CARVE.slideDone) {
+    s.slid += dt;
+    s.turn = 0;
+    if (held && Math.abs(against) < 3) way += Math.sign(against) * CARVE.slideDrift * dt;
+    speed -= legs.brake * (CARVE.biteFrom + (1 - CARVE.biteFrom) * Math.min(1, s.slid / CARVE.biteTime)) * dt;
+    s.vx = Math.cos(way) * Math.max(0, speed);
+    s.vy = Math.sin(way) * Math.max(0, speed);
+    s.facing = rotateToward(s.facing, way + s.slide * CARVE.sideways, CARVE.hips * dt);
+    return;
+  }
+  if (s.slide) {
+    // Out of it. If he got it nearly stopped he has his legs under him to go.
+    if (speed <= CARVE.slideDone * 1.5 && held) s.launch = CARVE.launchTime;
+    s.slide = 0;
+  }
 
   if (want.x === 0 && want.y === 0) {
     // Glide. The turn he was in runs out over a moment.
     s.turn *= Math.exp(-dt / CARVE.unwind);
     way += s.turn * dt;
-    speed *= Math.exp(-legs.friction * dt);
+    speed *= Math.exp(-legs.friction * dt * (want.stop ? 9 : 1));
     if (speed < legs.rest) speed = 0;
     s.vx = Math.cos(way) * speed;
     s.vy = Math.sin(way) * speed;
@@ -94,14 +153,14 @@ export function skate(s: OnEdges, want: Stride, legs: Legs, dt: number): void {
   const to = Math.atan2(want.y, want.x);
   const backing = want.face !== undefined && Math.abs(wrap(want.face - to)) > 1.6;
   const top = legs.top * clamp(want.effort, 0, 1) * (backing ? CARVE.back : 1);
-  const push = legs.push * (backing ? CARVE.back : 1);
+  const push = legs.push * (backing ? CARVE.back : 1) * (s.launch > 0 ? CARVE.launchPush : 1);
 
   if (speed < CARVE.slow) {
     // From next to nothing: come round, and push as soon as the skates point somewhere useful.
     if (want.face !== undefined) s.facing = ease(s.facing, want.face, dt);
     else s.facing = rotateToward(s.facing, to, CARVE.pivot * dt);
     const off = want.face !== undefined ? 0 : Math.abs(wrap(to - s.facing));
-    const bite = Math.max(0, Math.cos(off));
+    const bite = Math.max(s.launch > 0 ? CARVE.launchBite : 0, Math.cos(off));
     s.turn *= Math.exp(-dt / CARVE.leanIn);
     // What little way he had on dies as he turns, and the push builds along the new line.
     const keep = Math.exp(-6 * dt);
@@ -125,18 +184,17 @@ export function skate(s: OnEdges, want: Stride, legs: Legs, dt: number): void {
   if (step * off > 0 && Math.abs(step) > Math.abs(off)) step = off;
   way += step;
 
-  if (Math.abs(off) > CARVE.dig) {
-    s.digging = true;
-    speed = Math.max(CARVE.slow * 0.8, speed - legs.brake * dt);
+  const hard = Math.min(1, (Math.abs(s.turn) * speed) / legs.grip);
+  const pace = top * (1 - CARVE.scrub * hard);
+  const ahead = Math.cos(off);
+  if (ahead < -0.1) {
+    // Curling back on himself: he drags his edges round, and the slower he gets the tighter he comes.
+    speed = Math.max(Math.min(speed, CARVE.slow), speed + legs.brake * CARVE.curl * ahead * dt);
+  } else if (speed <= pace) {
+    const bite = clamp((pace - speed) / (CARVE.easeOff * legs.top), CARVE.trickle, 1);
+    speed = Math.min(pace, speed + push * bite * (0.35 + 0.65 * Math.max(0, ahead)) * dt);
   } else {
-    const hard = Math.min(1, (Math.abs(s.turn) * speed) / legs.grip);
-    const pace = top * (1 - CARVE.scrub * hard);
-    if (speed <= pace) {
-      const bite = clamp((pace - speed) / (CARVE.easeOff * legs.top), CARVE.trickle, 1);
-      speed = Math.min(pace, speed + push * bite * (0.35 + 0.65 * Math.max(0, Math.cos(off))) * dt);
-    } else {
-      speed = Math.max(pace, speed - CARVE.settle * dt);
-    }
+    speed = Math.max(pace, speed - CARVE.settle * dt);
   }
   s.vx = Math.cos(way) * speed;
   s.vy = Math.sin(way) * speed;

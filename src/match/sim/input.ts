@@ -7,6 +7,10 @@ export interface SimInput {
   effort?: number;
   /** Computer skaters only: where he looks while he goes, radians, when he is backing up. */
   face?: number;
+  /** Computer skaters, and everybody at a whistle: a hockey stop, whichever way he is going. The player gets his by pushing straight back. */
+  stop?: boolean;
+  /** Computer skaters only: come about in a curl, not a stop. */
+  curl?: boolean;
   /** Pass to a teammate; without the puck, take control of the teammate nearest it. 5-on-5 only. */
   pass?: boolean;
   /** The contact button, in a full game: tap to stick check, hold to bump, hold too long and it is a check. */

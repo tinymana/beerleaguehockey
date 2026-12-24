@@ -71,6 +71,8 @@ interface Actor {
   was: number;
   gain: number;
   backing: number;
+  /** How far into a hockey stop, and which way he is sliding in it (1 toward his left). */
+  slide: number;
   /** The pose he was drawn in last, which the next one grows out of. */
   keys: Keys | null;
   /** Where the simulation had him, and how far off that he is still drawn after being moved by hand. */
@@ -82,6 +84,8 @@ interface Actor {
   wasX: number;
   wasZ: number;
   spray: number;
+  /** Where the scrape a stop leaves has got to. */
+  scrape: { x: number; z: number };
   self: number;
   gaze: number;
   /** Where the middle of his blade is on the ice, for the puck to sit on. */
@@ -198,7 +202,7 @@ export class Rink3D {
       const dice = (): number => (roll = (roll * 16807) % 2147483647) / 2147483647;
       dice();
       const figure = build({ kind: 'skater', kit: mismatched(kits[s.team], setup.oddGear, dice), ...person(p.number + s.index), name: p.name, number: String(p.number), crest: setup.names[s.team] });
-      this.actors.push({ figure, yaw: s.facing, lean: 0, cycle: dice(), drive: 0, was: 0, gain: 0, backing: 0, keys: null, at: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY }, slip: { x: 0, z: 0 }, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0, self: dice(), gaze: 0, tip: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY } });
+      this.actors.push({ figure, yaw: s.facing, lean: 0, cycle: dice(), drive: 0, was: 0, gain: 0, backing: 0, slide: 0, keys: null, at: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY }, slip: { x: 0, z: 0 }, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0, scrape: { x: 0, z: 0 }, self: dice(), gaze: 0, tip: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY } });
     }
     sim.goalies.forEach((g) => {
       const team = g.end === 'top' ? 1 : 0;
@@ -315,7 +319,7 @@ export class Rink3D {
     const m = this.sim.match;
     a.passed += f.dt;
     const hand = this.setup.players[s.index]?.hand ?? 1;
-    const rest = { time: this.time + s.index * 0.7, speed: 0, cycle: a.cycle, drive: 0, backing: 0, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, hand, feet: s.skill.feet, gaze: 0, self: a.self };
+    const rest = { time: this.time + s.index * 0.7, speed: 0, cycle: a.cycle, drive: 0, backing: 0, slide: 0, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, hand, feet: s.skill.feet, gaze: 0, self: a.self };
     if (s.out) {
       // In the box he is in the box: sitting there, thinking about it. In overtime the spare men sit on the bench.
       const boxed = m?.penalties.filter((p) => p.team === s.team).findIndex((p) => p.skater === s.index) ?? -1;
@@ -351,9 +355,10 @@ export class Rink3D {
     const [x, z] = [simX + a.slip.x, simZ + a.slip.z];
     const top = this.sim.tuning.maxSpeed;
     const along = speed > 1 ? (Math.cos(s.facing) * s.vx + Math.sin(s.facing) * s.vy) / speed : 1;
-    const braking = s.digging && speed > 40 && s.down === 0;
+    const braking = s.slide !== 0 && s.down === 0;
     const toward = (rate: number): number => 1 - Math.exp(-rate * f.dt);
-    a.yaw += wrap(s.facing - a.yaw) * toward(s.down > 0 ? 3 : 16);
+    a.yaw += wrap(s.facing - a.yaw) * toward(s.down > 0 ? 3 : braking ? 30 : 16);
+    a.slide += ((braking ? s.slide : 0) - a.slide) * toward(braking ? 17 : 9);
     // Into the turn, as hard as he is turning.
     const pull = (-s.turn * speed) / this.sim.tuning.edgeGrip;
     a.lean += (Math.max(-1, Math.min(1, pull * 1.15)) - a.lean) * toward(7);
@@ -366,9 +371,28 @@ export class Rink3D {
     a.cycle += f.dt * (0.5 + 0.72 * Math.min(1.25, go)) * (1.3 - 0.3 * Math.min(1, s.skill.feet / 50)) * (s.burst > 0 ? 1.25 : 1) * (0.3 + 0.7 * Math.min(1, a.drive * 2));
     // Snow off the edges in a hard stop or turn.
     a.spray -= f.dt;
-    if (a.spray <= 0 && s.down === 0 && speed > 70 && s.pushing && (braking || Math.abs(a.lean) > 0.8)) {
-      a.spray = 0.03;
-      this.effects.spray(x, z, s.vx * 0.55, s.vy * 0.55, braking ? 7 : 2, braking ? 38 : 20);
+    if (braking && speed > 24) {
+      // A sheet of snow off both skates, thrown ahead of him the way he is sliding, and the ice scraped white behind.
+      const hard = Math.min(1, speed / 130);
+      if (a.spray <= 0) {
+        a.spray = 0.016;
+        const [dx, dz] = [s.vx / speed, s.vy / speed];
+        const [fx, fz] = [Math.cos(a.yaw), Math.sin(a.yaw)];
+        for (const [out, along] of [[4.4, 1.6], [0.4, -1]] as const) {
+          this.effects.sheet(x + dx * out + fx * along, z + dz * out + fz * along, s.vx * 0.8 + dx * 60 * hard, s.vy * 0.8 + dz * 60 * hard, hard);
+        }
+      }
+      const gone = Math.hypot(x - a.scrape.x, z - a.scrape.z);
+      if (gone > 1.2 && gone < 12) {
+        for (const w of [-3.4, -2.2, -1, 0.3, 1.6, 2.9]) this.effects.mark(a.scrape.x + Math.cos(a.yaw) * w, a.scrape.z + Math.sin(a.yaw) * w, x + Math.cos(a.yaw) * w, z + Math.sin(a.yaw) * w);
+      }
+      if (gone > 1.2) a.scrape = { x, z };
+    } else {
+      a.scrape = { x, z };
+      if (a.spray <= 0 && s.down === 0 && speed > 70 && s.pushing && Math.abs(a.lean) > 0.8) {
+        a.spray = 0.03;
+        this.effects.spray(x, z, s.vx * 0.55, s.vy * 0.55, 2, 20);
+      }
     }
     const moved = Math.hypot(x - a.wasX, z - a.wasZ);
     if (moved > 7) {
@@ -390,7 +414,7 @@ export class Rink3D {
       cycle: a.cycle,
       drive: a.drive,
       backing: a.backing,
-      braking,
+      slide: a.slide,
       lean: a.lean,
       hasPuck: s.hasPuck,
       charge: s.hasPuck ? s.charge / 0.6 : s.windup / 0.6,

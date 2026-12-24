@@ -163,6 +163,11 @@ class Sound {
     } else if (e.type === 'fall') {
       this.tone(140, 0.16, 0.22, 'triangle', 55);
       this.hiss(5200, 0.7, 0.3, 0.12);
+    } else if (e.type === 'stop') {
+      // Steel across ice: a bright scrape that drops as he slows, and the weight of the snow under it.
+      const k = Math.min(1, e.speed / 170);
+      this.hiss(5200, 0.8, 0.16 + 0.16 * k, 0.1 + 0.2 * k);
+      this.hiss(2100, 0.7, 0.24 + 0.14 * k, 0.08 + 0.16 * k);
     } else if (e.type === 'burst') this.hiss(4600, 0.9, 0.22, 0.1);
     else if (e.type === 'whistle' && e.reason !== 'goal' && e.reason !== 'start' && e.reason !== 'period') this.whistle();
     else if (e.type === 'goal') {

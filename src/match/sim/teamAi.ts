@@ -39,6 +39,13 @@ export const AI = {
   angleMost: 22,
   /** Whoever is already going to the puck keeps going unless somebody else is this much nearer. */
   sticky: 14,
+  /** Coming about, a man with this far to go back stops and goes; for less he curls round. And seconds between one stop and the next. */
+  stopFor: 70,
+  betweenStops: 5,
+  /** Pulling up: a man this close and coming on is worth it, above this speed, and he keeps it on this many ticks. */
+  pullRoom: 62,
+  pullSpeed: 95,
+  pullTicks: 26,
   /** A carrier in open ice weaves this many px either side of his lane, over this many seconds. */
   weave: 15,
   weaveTime: 2.3,
@@ -63,7 +70,7 @@ export const AI = {
   /** How loosely he throws it at the net when he is not picking a corner, where no level says (in net half-widths). */
   wild: 2.1,
   /** Attackers without the puck wait this far short of the blue line until it is in the zone. */
-  onside: 10,
+  onside: 18,
   /** Chance per tick of passing when pressured and a teammate is open. */
   passChance: 0.12,
   /** Ticks a carrier waits after a decision before making another. */
@@ -95,6 +102,8 @@ export interface AiSkater {
   aiCheck: number;
   aiBack: boolean;
   aiChase: boolean;
+  aiStop: number;
+  aiCurl: number;
   out: boolean;
   facing: number;
 }
@@ -311,7 +320,9 @@ export function teamInputs(v: TeamView, human: SimInput): SimInput[] {
     if (s.index === mine) return human;
     // Nobody jumps the puck drop: each team's computer skaters react a moment after it.
     if (v.tick - v.dropTick < v.drawDelay[s.team]) return { moveX: 0, moveY: 0, shoot: false };
-    return unstick(v, s, decide(s));
+    if (s.aiCurl > 0) s.aiCurl--;
+    const act = unstick(v, s, decide(s));
+    return act.stop || (s.aiCurl === 0 && (act.effort ?? 1) > 0.9) ? act : { ...act, curl: true };
   });
 
   function decide(s: AiSkater): SimInput {
@@ -360,7 +371,8 @@ export function teamInputs(v: TeamView, human: SimInput): SimInput[] {
     const go = giveRoom(v, s, drift(v, s, at.x, at.y));
     const beaten = (puck.y - s.y) * attackDir(s.team) < 8;
     const face = watching(v, s, go, possession !== s.team && !beaten);
-    return { ...go, ...(face !== undefined ? { face } : {}), shoot: false };
+    const near = Math.hypot(at.x - s.x, at.y - s.y) < AI.stopFor;
+    return { ...go, ...(face !== undefined ? { face } : {}), ...(near ? { curl: true } : {}), shoot: false };
   }
 }
 
@@ -413,6 +425,26 @@ function carry(v: TeamView, s: AiSkater): SimInput {
       return { moveX: s.aiSide * Math.SQRT1_2, moveY: dir * Math.SQRT1_2, shoot: false };
     }
     return { ...toward(s, rink.centerX, line - dir * 30, 0), shoot: true };
+  }
+
+  // Pulled up: the other man goes sliding by, and then he is off again.
+  if (s.aiStop > 0) {
+    s.aiStop--;
+    if (Math.hypot(s.vx, s.vy) > 30) return { ...STAY, shoot: false, stop: true };
+    s.aiStop = 0;
+  }
+  const pace = Math.hypot(s.vx, s.vy);
+  if (v.level && v.level.pullUp > 0 && pace > AI.pullSpeed && out > 45 && v.aiRng.next() < v.level.pullUp) {
+    const onHim = v.skaters.some((o) => {
+      if (o.out || o.team === s.team) return false;
+      const [dx, dy] = [o.x - s.x, o.y - s.y];
+      const d = Math.hypot(dx, dy);
+      return d < AI.pullRoom && d > 16 && (dx * s.vx + dy * s.vy) / (d * pace) > 0.1 && (o.vx - s.vx) * dx + (o.vy - s.vy) * dy < 0;
+    });
+    if (onHim) {
+      s.aiStop = AI.pullTicks;
+      return { ...STAY, shoot: false, stop: true };
+    }
   }
 
   const inRange = out > AI.tooClose && out < AI.shootRange && Math.abs(off) < out * 1.1 + 18;

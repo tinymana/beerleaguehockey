@@ -53,7 +53,8 @@ export interface SkaterLook {
   drive: number;
   /** Skating backwards, 0 to 1. */
   backing: number;
-  braking: boolean;
+  /** A hockey stop: -1 to 1, the way he is sliding (1 toward his left), and how deep he is into it. */
+  slide: number;
   /** -1 leaning right to 1 leaning left. */
   lean: number;
   hasPuck: boolean;
@@ -210,7 +211,8 @@ export function skaterKeys(s: SkaterLook): Keys {
   const speed = Math.min(1.2, s.speed);
   const h = s.hand;
   const { cycle } = s;
-  const going = s.braking ? 0 : clamp01(s.drive) * (1 - smooth(s.charge * 3) * 0.8);
+  const stop = clamp01(Math.abs(s.slide));
+  const going = clamp01(s.drive) * (1 - stop) * (1 - smooth(s.charge * 3) * 0.8);
   const long = going * (0.38 + 0.62 * good) * (s.bursting ? 1.12 : 1);
   const breath = Math.sin(s.time * 1.9 + s.self * 6) * 0.08;
   const crouch = (0.8 + good * 1.7) * clamp01(0.45 + speed * 0.8) + (s.bursting ? 0.5 : 0) + s.self * 0.5;
@@ -250,15 +252,23 @@ export function skaterKeys(s: SkaterLook): Keys {
   let twist = Math.sin(phase) * 0.22 * long * (1 - over * 0.6) - s.lean * 0.22;
   let roll = sway * 0.05;
 
-  if (s.braking) {
-    // Hockey stop: both skates across the way he is going, knees deep, weight behind the edges.
-    feet[0] = [2.4, BODY.ankle, 2.0];
-    feet[1] = [-2.6, BODY.ankle, 3.1];
-    toes[0] = [-h * 0.95, 0, 0.35];
-    toes[1] = [-h * 0.95, 0, 0.35];
-    pelvis[1] = 9.3;
-    pelvis[2] = -2.2;
-    bow = 0.62;
+  if (stop > 0) {
+    // Hockey stop. He faces across the way he is sliding: both skates sideways to it and side by side, the leading leg out
+    // straight and biting, the other bent under him, sat low, his weight thrown back against the slide.
+    const to = s.slide > 0 ? 1 : -1;
+    const [lead, back]: [0 | 1, 0 | 1] = to === 1 ? [0, 1] : [1, 0];
+    feet[lead] = mix(feet[lead], [to * 4.3, BODY.ankle, 1.5], stop);
+    feet[back] = mix(feet[back], [-to * 0.3, BODY.ankle, -0.9], stop);
+    // Toes turned a little into the slide.
+    toes[lead] = mix(toes[lead], [to * 0.16, 0, 1], stop);
+    toes[back] = mix(toes[back], [to * 0.16, 0, 1], stop);
+    const deep = 9.0 + 0.9 * (1 - good);
+    pelvis[0] += (to * 0.4 - pelvis[0]) * stop;
+    pelvis[1] += (deep - pelvis[1]) * stop;
+    pelvis[2] += (-2.5 - pelvis[2]) * stop;
+    bow += (0.6 - bow) * stop;
+    // Shoulders stay more square to where he was going than his hips do.
+    twist += (-to * 0.34 - twist) * stop;
   }
 
   // ---- stick
@@ -427,7 +437,7 @@ export function skaterKeys(s: SkaterLook): Keys {
     }
     keys = blend(keys, lying, flat);
   }
-  return leaning(keys, s.down > 0 || s.celebrating ? 0 : s.lean * 0.5);
+  return leaning(keys, s.down > 0 || s.celebrating ? 0 : s.lean * 0.5 * (1 - stop) - s.slide * 0.44);
 }
 
 /** The whole man tipped into a turn about his edges, with both skates still on the ice. */

@@ -77,7 +77,7 @@ for (const level of levels) {
   }
   const pct = (a: number, b: number): string => `${((100 * a) / b).toFixed(1)}%`;
   const mean = (k: string): string => ((n[k] ?? 0) / games).toFixed(1);
-  console.log(`\n${level}, ${games} games, a game: goals ${mean('goal')} shots ${mean('shot')} saves ${mean('save')} passes ${mean('pass')} falls ${mean('fall')} wobbles ${mean('wobble')} fumbles ${mean('fumble')} collisions ${mean('collision')} hits ${mean('hit')} bursts ${mean('burst')} home wins ${home}`);
+  console.log(`\n${level}, ${games} games, a game: goals ${mean('goal')} shots ${mean('shot')} saves ${mean('save')} passes ${mean('pass')} falls ${mean('fall')} wobbles ${mean('wobble')} fumbles ${mean('fumble')} collisions ${mean('collision')} hits ${mean('hit')} bursts ${mean('burst')} hockey stops ${mean('stop')} home wins ${home}`);
   console.log('  ' + Object.keys(n).filter((k) => k.startsWith('whistle')).sort().map((k) => `${k.slice(8)} ${mean(k)}`).join('  '));
   console.log(`  moving: on one of the eight lines ${pct(move.ruler, move.going)} (chance alone 8.9%), curving ${pct(move.curving, move.going)}, snapped round ${pct(move.snap, move.going)}, standing ${pct(move.still, move.ticks)}, stops a skater a minute ${((move.stops * 3600) / move.ticks).toFixed(1)}, mean speed ${(move.speed / move.ticks).toFixed(0)}`);
 }
