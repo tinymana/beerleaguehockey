@@ -25,7 +25,7 @@ Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 - **Still checked only in a browser drawing in software**, not on a real graphics card, phone or gamepad. How fast it runs on your machine is the first thing to find out. The full rink draws about 1.7 million triangles a frame in 148 calls.
 - Menus, Create a Player and the season screens keep the pixel look, so the two styles meet when a game starts.
 - Everyone shares one sculpted head, with different skin, hair, stubble and face protection. The face you make in Create a Player is not on the ice.
-- The first game waits a moment for the figures to load (about 3.5 MB).
+- The first game waits a moment for the figures to load (about 2.5 MB).
 - All of it is code-made and temporary until approved. The advertisers are invented placeholders.
 
 ## 0.25.0 - 2026-12-24 - The 2.5D rink, skill levels, and a real draft

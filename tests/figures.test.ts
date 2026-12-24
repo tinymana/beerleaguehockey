@@ -3,12 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { Sharpness } from '../src/app/rinkCanvas';
 import { RINK } from '../src/match/sim/rink';
 import { CAMERA3D, acrossFor, cameraAim } from '../src/match/view3d/camera3d';
-import { MODEL_FILES, joinGroups, readModel } from '../src/match/view3d/model';
+import { MODEL_FILES, joinGroups, readModel, unpack } from '../src/match/view3d/model';
 
-const load = (name: string): ReturnType<typeof readModel> => {
-  const file = readFileSync(`public/assets/rink3d/${name}.bin`);
-  return readModel(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
-};
+const load = (name: string): ReturnType<typeof readModel> => readModel(unpack(JSON.parse(readFileSync(`public/assets/rink3d/${name}.json`, 'utf8')) as { data: string }));
 
 describe('the sculpted figures (Decision 111)', () => {
   it('every file reads: points in range, triangles that exist, bones that exist, weights that add up', () => {

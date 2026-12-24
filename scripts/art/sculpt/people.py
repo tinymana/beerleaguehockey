@@ -2,8 +2,9 @@
 
     python3 scripts/art/sculpt/people.py <folder with the MakeHuman files> [skater goalie referee]
 
-Needs bpy (Blender as a module), numpy, scipy and scikit-image. Writes public/assets/rink3d/<name>.bin and <name>_lo.bin.
+Needs bpy (Blender as a module), numpy, scipy and scikit-image. Writes public/assets/rink3d/<name>.json and <name>_lo.json.
 """
+import base64
 import json
 import os
 import pickle
@@ -380,8 +381,9 @@ def export(fig, path, ratio=1.0, rays=48, MATS=MATS, BONES=BONES):
     h = json.dumps(head, separators=(',', ':')).encode()
     h += b' ' * (-len(h) % 4)
     os.makedirs(OUT, exist_ok=True)
-    with open(os.path.join(OUT, path), 'wb') as f:
-        f.write(struct.pack('<4sI', b'BLH1', len(h)) + h + blob)
+    data = base64.b64encode(struct.pack('<4sI', b'BLH1', len(h)) + h + blob).decode()
+    with open(os.path.join(OUT, path), 'w') as f:
+        json.dump({'format': 'BLH1 figure, base64; see src/match/view3d/model.ts', 'data': data}, f)
 
 
 if __name__ == '__main__':
@@ -389,5 +391,5 @@ if __name__ == '__main__':
     for kind in sys.argv[2:] or ['skater', 'goalie', 'referee']:
         kit.reset()
         fig = dict(skater=skater, goalie=goalie, referee=referee)[kind](folder)
-        export(fig, f'{kind}.bin')
-        export(fig, f'{kind}_lo.bin', 0.34, 24)
+        export(fig, f'{kind}.json')
+        export(fig, f'{kind}_lo.json', 0.34, 24)

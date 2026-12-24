@@ -144,8 +144,8 @@ All of it is made in code or by our own scripts and is **temporary, for approval
 
 | File (`public/assets/`) | What | Source |
 | --- | --- | --- |
-| `rink3d/skater.bin`, `goalie.bin`, `referee.bin` and `_lo` copies | Sculpted figures and plain copies for phones | `scripts/art/sculpt/people.py`. The head is the MakeHuman base mesh with two of its targets, **CC0** |
-| `rink3d/fan_sit.bin`, `fan_lean.bin`, `fan_stand.bin`, `machine.bin` | Crowd and ice machine | `scripts/art/sculpt/things.py` |
+| `rink3d/skater.json`, `goalie.json`, `referee.json` and `_lo` copies | Sculpted figures and plain copies for phones | `scripts/art/sculpt/people.py`. The head is the MakeHuman base mesh with two of its targets, **CC0** |
+| `rink3d/fan_sit.json`, `fan_lean.json`, `fan_stand.json`, `machine.json` | Crowd and ice machine | `scripts/art/sculpt/things.py` |
 | `rink3d/centre_logo.webp` | The official logo at centre ice, shown in perspective | Copy of `site/assets/logo.webp`, unchanged |
 | `fonts/barlow-condensed-*.woff2`, `lobster-*.woff2` | Lettering for the television graphics, sweaters and one ad | Google Fonts, **SIL Open Font License**; licence texts beside them |
 

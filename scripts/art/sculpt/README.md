@@ -1,6 +1,6 @@
 # Sculpting the 2.5D figures
 
-Makes `public/assets/rink3d/*.bin`. The game never runs this; the files are committed.
+Makes `public/assets/rink3d/*.json`. The game never runs this; the files are committed.
 
     pip install bpy numpy scipy scikit-image
     python3 scripts/art/sculpt/people.py <MakeHuman folder> [skater goalie referee]

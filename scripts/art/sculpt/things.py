@@ -155,6 +155,6 @@ if __name__ == '__main__':
     folder = sys.argv[1]
     for pose in ('sit', 'lean', 'stand'):
         kit.reset()
-        people.export(fan(folder, pose), f'fan_{pose}.bin', 0.3, 40, FAN, ['root'])
+        people.export(fan(folder, pose), f'fan_{pose}.json', 0.3, 40, FAN, ['root'])
     kit.reset()
-    people.export(machine(), 'machine.bin', 1.0, 40, MACHINE, ['root'])
+    people.export(machine(), 'machine.json', 1.0, 40, MACHINE, ['root'])

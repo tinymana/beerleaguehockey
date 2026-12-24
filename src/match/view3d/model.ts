@@ -27,6 +27,14 @@ export interface Model {
 
 const ROW = 28;
 
+/** The binary travels as text inside a small JSON file, because some hosts will not serve a file type they do not know. */
+export function unpack(file: { data: string }): ArrayBuffer {
+  const text = atob(file.data);
+  const out = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
+  return out.buffer;
+}
+
 export function readModel(buffer: ArrayBuffer): Model {
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== 0x31484c42) throw new Error('not a rink figure');
@@ -111,9 +119,9 @@ let loading: Promise<Models | null> | null = null;
 export function loadModels(folder: string): Promise<Models | null> {
   loading ??= Promise.all(
     MODEL_FILES.map(async (name): Promise<[ModelName, Model]> => {
-      const r = await fetch(`${folder}/${name}.bin`);
+      const r = await fetch(`${folder}/${name}.json`);
       if (!r.ok) throw new Error(`${name}: ${r.status}`);
-      return [name, readModel(await r.arrayBuffer())];
+      return [name, readModel(unpack(await r.json()))];
     }),
   )
     .then((all) => (loaded = Object.fromEntries(all) as Models))
