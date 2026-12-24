@@ -1,309 +1,438 @@
 /**
- * The 3D people: low-polygon figures built and coloured in code, one mesh each with a flat set of bones placed straight
- * from a pose (pose.ts). Temporary, code-made art (Decision 108). Every figure is drawn up to three times: itself,
- * a slightly larger dark copy behind it for a 16-bit style outline, and a copy upside down under the ice, its reflection.
+ * A person on the ice: one of the sculpted figures (model.ts) on a set of bones placed straight from a pose (pose.ts).
+ *
+ * The material is physically based. Everything a player wears is one mesh; each point says what it is made of, and the
+ * shader looks up how that takes the light and, for cloth, prints it: stripes, yoke, crest, name and number are drawn
+ * on the garment from where each point sat on it before it was draped, so they fold with the cloth.
  */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BODY, joints } from './pose';
-import type { Keys, V3 } from './pose';
+import type { Joints, Keys, V3 } from './pose';
 import type { Kit } from './kits';
-
-const BONES = ['pelvis', 'torso', 'head', 'upperL', 'upperR', 'foreL', 'foreR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'stick'] as const;
-type Bone = (typeof BONES)[number];
-
-type Paint = number | ((x: number, y: number, z: number) => number);
-
-/** Colour a shape face by face, tie it to one bone, and hand it back ready to merge. */
-function part(geometry: THREE.BufferGeometry, bone: Bone, paint: Paint, place?: THREE.Matrix4): THREE.BufferGeometry {
-  const g = geometry.index ? geometry.toNonIndexed() : geometry;
-  if (place) g.applyMatrix4(place);
-  const p = g.getAttribute('position');
-  const n = p.count;
-  const colours = new Float32Array(n * 3);
-  const index = new Uint16Array(n * 4);
-  const weight = new Float32Array(n * 4);
-  const c = new THREE.Color();
-  for (let i = 0; i < n; i += 3) {
-    const mid = (get: (k: number) => number): number => (get(i) + get(i + 1) + get(i + 2)) / 3;
-    c.setHex(typeof paint === 'number' ? paint : paint(mid((k) => p.getX(k)), mid((k) => p.getY(k)), mid((k) => p.getZ(k))));
-    for (let k = i; k < i + 3; k++) {
-      c.toArray(colours, k * 3);
-      index[k * 4] = BONES.indexOf(bone);
-      weight[k * 4] = 1;
-    }
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', p);
-  out.setAttribute('normal', g.getAttribute('normal'));
-  out.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-  out.setAttribute('skinIndex', new THREE.BufferAttribute(index, 4));
-  out.setAttribute('skinWeight', new THREE.BufferAttribute(weight, 4));
-  return out;
-}
-
-const at = (x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0): THREE.Matrix4 =>
-  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
-
-/** A tapered limb along +y from its joint. */
-const limb = (long: number, r0: number, r1: number, rows = 6): THREE.BufferGeometry => new THREE.CylinderGeometry(r1, r0, long, 10, rows).translate(0, long / 2, 0);
-const ball = (r: number): THREE.BufferGeometry => new THREE.SphereGeometry(r, 12, 9);
+import { joinGroups } from './model';
+import type { Group, Model } from './model';
 
 export interface FigureLook {
   kind: 'skater' | 'goalie' | 'referee';
   kit: Kit;
+  /** Skin and hair, and how much of a beard he has, 0 to 1. */
   skin: number;
   hair: number;
-  /** 1 shoots left; for a goalie, the side his catching glove is on. */
-  hand: 1 | -1;
+  beard: number;
   /** Rec league: some wear cages, some a visor, some nothing at all. */
   face: 'cage' | 'visor' | 'open';
-  beard: boolean;
+  name: string;
+  number: string;
+  /** Across the front of the sweater. */
+  crest: string;
+  /** How broad he is, about 1. */
+  width: number;
 }
 
-function build(look: FigureLook): THREE.BufferGeometry {
-  const { kit, kind } = look;
-  const goalie = kind === 'goalie';
-  const ref = kind === 'referee';
-  const wide = goalie ? 1.18 : 1;
-  const list: THREE.BufferGeometry[] = [];
-  const stripes = (x: number): number => (Math.abs(Math.round(x / 1.15)) % 2 === 0 ? 0x15171d : 0xf4f6fa);
+// ---- printing
 
-  // Torso: a rounded barrel with a yoke, a waist stripe and a hem.
-  const torso = new THREE.SphereGeometry(1, 16, 14);
-  list.push(part(torso, 'torso', ref ? (x) => stripes(x) : (_x, y) => (y < 0.5 ? kit.jersey : y < 1.5 ? kit.accent : y < 2.7 ? kit.trim : y < 3.3 ? kit.accent : y > 8.3 ? kit.trim : kit.jersey), at(0, 4.7, 0, 5 * wide, 5.7, 3.7 * wide)));
-  // The skirt of the jersey hangs over the pants.
-  list.push(part(new THREE.CylinderGeometry(4.1 * wide, 4.6 * wide, 3.4, 14, 2), 'pelvis', ref ? (x) => stripes(x) : (_x, y) => (y < 0.4 ? kit.trim : kit.jersey), at(0, 0.9, 0, 1, 1, 0.8)));
-  list.push(part(ball(1), 'pelvis', ref ? 0x15171d : kit.pants, at(0, -1.1, 0, 4 * wide, 2.7, 3.3)));
+const css = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
+export const LETTERS = '"Barlow Condensed", "Arial Narrow", Impact, sans-serif';
 
-  // Head: a face, a helmet over it, and whatever he wears in front.
-  list.push(part(new THREE.CylinderGeometry(1.5, 1.8, 2.2, 8), 'head', look.skin, at(0, -2.4, -0.2)));
-  list.push(part(ball(1), 'head', (_x, y, z) => (look.beard && y < -0.4 && z > 0.2 ? look.hair : look.skin), at(0, 0, 0.3, 2.35, 2.7, 2.45)));
-  const helmet = ref ? 0x15171d : kit.helmet;
-  list.push(part(new THREE.SphereGeometry(1, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.56), 'head', (x, y) => (!ref && Math.abs(x) < 0.45 && y > 1.4 ? kit.accent : helmet), at(0, 0.55, -0.15, 2.95, 2.95, 3.15, -0.12)));
-  list.push(part(new THREE.BoxGeometry(5.5, 0.55, 1), 'head', helmet, at(0, 1.15, 2.35)));
-  for (const s of [1, -1]) {
-    list.push(part(ball(0.95), 'head', helmet, at(s * 2.45, -0.5, -0.1, 0.55, 1.2, 1)));
-    // Eyes, so he looks somewhere.
-    if (!goalie) list.push(part(ball(0.34), 'head', 0x10131c, at(s * 0.85, 0.35, 2.55)));
+/** The back (name and number) in the top half and the front (crest) in the bottom one, on nothing. */
+function printing(look: FigureLook): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  [c.width, c.height] = [512, 1024];
+  const g = c.getContext('2d');
+  if (g) {
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.lineJoin = 'round';
+    const put = (text: string, x: number, y: number, size: number, wide: number, edge: number, squeeze = 1): void => {
+      g.save();
+      g.font = `800 ${size}px ${LETTERS}`;
+      const fit = Math.min(squeeze, wide / Math.max(1, g.measureText(text).width));
+      g.translate(x, y);
+      g.scale(fit, 1);
+      if (edge > 0) {
+        g.strokeStyle = css(look.kit.accent);
+        g.lineWidth = edge;
+        g.strokeText(text, 0, 0);
+      }
+      g.fillStyle = css(look.kit.number);
+      g.fillText(text, 0, 0);
+      g.restore();
+    };
+    if (look.kind !== 'referee') {
+      put(look.name.toUpperCase(), 256, 92, 88, 400, 0);
+      put(look.number, 256, 452, 420, 400, 22, 1.12);
+      // The crest: a word across the chest, tilted up like old rec-league lettering.
+      g.save();
+      g.translate(256, 790);
+      g.transform(1, -0.14, 0, 1, 0, 0);
+      put(look.crest.toUpperCase(), 0, 0, 200, 372, 16, 1.2);
+      g.fillStyle = css(look.kit.number);
+      g.fillRect(-150, 26, 300, 12);
+      g.restore();
+    }
   }
-  if (goalie) {
-    // A full mask in the team's colours.
-    list.push(part(new THREE.SphereGeometry(1, 12, 9), 'head', (x, y, z) => (z > 1.4 && Math.abs(x) < 1.7 && y > -0.7 && y < 1.2 ? 0x1c2233 : Math.abs(x) > 1.5 ? kit.accent : kit.helmet), at(0, -0.1, 0.45, 2.75, 3.2, 2.95)));
-    for (const y of [-0.5, 0.2, 0.9]) list.push(part(new THREE.BoxGeometry(3.5, 0.2, 0.3), 'head', 0xc4ccda, at(0, y, 3.35)));
-    for (const x of [-0.9, 0, 0.9]) list.push(part(new THREE.BoxGeometry(0.2, 2, 0.3), 'head', 0xc4ccda, at(x, 0.2, 3.38)));
-  } else if (look.face === 'cage') {
-    for (const y of [-1.7, -0.9, -0.1, 0.7]) list.push(part(new THREE.BoxGeometry(4 - Math.abs(y) * 0.4, 0.18, 0.25), 'head', 0xaeb8c8, at(0, y, 3)));
-    for (const x of [-1.5, -0.5, 0.5, 1.5]) list.push(part(new THREE.BoxGeometry(0.18, 2.9, 0.25), 'head', 0xaeb8c8, at(x, -0.5, 2.98)));
-  } else if (look.face === 'visor' || ref) {
-    list.push(part(new THREE.BoxGeometry(4.5, 1.3, 0.3), 'head', 0x8fd0f2, at(0, 0.35, 2.95, 1, 1, 1, 0.12)));
-  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
 
-  for (const s of [1, -1] as const) {
-    const side = s === 1 ? 'L' : 'R';
-    const sleeve: Paint = ref ? (x) => stripes(x + 0.6) : (_x, y) => (y > 3.4 ? kit.trim : kit.jersey);
-    // Shoulder pads, sleeves with a band round them, and big gloves.
-    list.push(part(ball(1), `upper${side}` as Bone, ref ? stripes : kit.trim === kit.jersey ? kit.accent : kit.jersey, at(0, 0.2, 0, 2.35 * wide, 2.2, 2.3 * wide)));
-    list.push(part(limb(BODY.upperArm, 1.95 * wide, 1.7 * wide), `upper${side}` as Bone, sleeve));
-    list.push(part(ball(1.75 * wide), `fore${side}` as Bone, ref ? 0x15171d : kit.jersey));
-    list.push(part(limb(BODY.foreArm - 1.3, 1.65 * wide, 1.45 * wide), `fore${side}` as Bone, ref ? (x) => stripes(x + 0.6) : (_x, y) => (y > 1 && y < 2 ? kit.trim : y >= 2 && y < 2.8 ? kit.accent : kit.jersey)));
-    const palm = BODY.foreArm - 0.4;
-    if (goalie && s === look.hand) {
-      // Catching glove: a wide webbed mitt.
-      list.push(part(ball(1), `fore${side}` as Bone, (x) => (Math.abs(x) > 2.1 ? kit.trim : kit.gloves), at(0, palm + 1.3, 0.6, 3.1, 3.3, 1.7)));
-      list.push(part(new THREE.CylinderGeometry(2.2, 2.4, 1.6, 10), `fore${side}` as Bone, kit.trim, at(0, palm - 1.6, 0)));
-    } else if (goalie) {
-      list.push(part(new THREE.BoxGeometry(5.2, 7.4, 1.5), `fore${side}` as Bone, (_x, y) => (y > palm + 0.6 ? kit.accent : kit.trim), at(0, palm - 0.4, 1.6)));
-      list.push(part(ball(1.7), `fore${side}` as Bone, kit.gloves, at(0, palm + 0.4, 0.2)));
-    } else if (ref) {
-      list.push(part(ball(1.35), `fore${side}` as Bone, look.skin, at(0, palm, 0)));
+// ---- material
+
+/** Roughness and metalness of each thing a figure is made of. */
+const FINISH: Record<string, [number, number]> = {
+  jerseyF: [0.86, 0], jerseyB: [0.86, 0], sleeve: [0.86, 0], pants: [0.58, 0], sock: [0.95, 0], shell: [0.24, 0], skin: [0.52, 0], eye: [0.12, 0],
+  glove: [0.62, 0], boot: [0.38, 0], lace: [0.9, 0], plastic: [0.36, 0], steel: [0.24, 1], carbon: [0.22, 0], stickband: [0.25, 0], tape: [0.92, 0],
+  blacktape: [0.95, 0], black: [0.6, 0], pad: [0.44, 0], pad2: [0.44, 0], mask: [0.16, 0], paint: [0.3, 0], trousers: [0.8, 0], hair: [0.7, 0], visor: [0.05, 0],
+};
+
+function colours(look: FigureLook): Record<string, number> {
+  const k = look.kit;
+  const ref = look.kind === 'referee';
+  return {
+    jerseyF: k.jersey, jerseyB: k.jersey, sleeve: k.jersey, pants: k.pants, sock: k.socks, shell: ref ? 0x101114 : k.helmet, skin: look.skin, eye: 0xffffff,
+    glove: k.gloves, boot: 0x121315, lace: 0xd9d6cc, plastic: 0xe4e6e6, steel: 0xc8ccd2, carbon: 0x141518, stickband: k.trim, tape: 0xded9cc,
+    blacktape: 0x0c0c0d, black: 0x0c0c0d, pad: 0xe6e7e6, pad2: 0xe6e7e6, mask: k.helmet, paint: 0xe2e2de, trousers: 0x101114, hair: look.hair, visor: 0xffffff,
+  };
+}
+
+const VERTEX_HEAD = /* glsl */ `
+attribute vec2 aUv;
+attribute vec4 aTint;
+attribute float aMat;
+varying vec2 vPut;
+varying vec4 vTint;
+flat varying int vMat;
+uniform float uTime;
+uniform float uFlap;
+`;
+
+/** Loose cloth stirs: the hem most, the sleeves a little. */
+const VERTEX_FLAP = /* glsl */ `
+int part = int( aMat + 0.5 );
+if ( part <= 2 ) {
+  float loose = part == 2 ? 0.25 : smoothstep( 3.4, -2.6, aUv.y );
+  float wave = sin( uTime * 13.0 + position.x * 1.7 + position.y * 1.1 ) + 0.6 * sin( uTime * 21.0 - position.z * 2.3 + position.x );
+  transformed += normal * wave * loose * uFlap;
+}
+`;
+
+const FRAGMENT_HEAD = /* glsl */ `
+varying vec2 vPut;
+varying vec4 vTint;
+flat varying int vMat;
+uniform vec3 uColour[ 25 ];
+uniform vec2 uFinish[ 25 ];
+uniform vec3 uTrim;
+uniform vec3 uAccent;
+uniform float uBeard;
+uniform float uStripes;
+uniform float uPlain;
+uniform sampler2D uPrint;
+float edge( float at, float x ) { float w = fwidth( x ) * 0.75 + 0.0005; return smoothstep( at - w, at + w, x ); }
+float band( float a, float b, float x ) { return edge( a, x ) * ( 1.0 - edge( b, x ) ); }
+float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+vec3 dress() {
+  vec3 c = uColour[ vMat ];
+  if ( uPlain > 0.5 ) return c * vTint.rgb;
+  vec2 p = vPut;
+  if ( vMat <= 1 ) {
+    if ( uStripes > 0.5 ) {
+      // An official's stripes run down him.
+      c = mix( vec3( 0.86 ), vec3( 0.012 ), step( 0.5, fract( p.x / 1.24 + 0.25 ) ) );
     } else {
-      list.push(part(new THREE.CylinderGeometry(1.95, 1.7, 2.1, 9), `fore${side}` as Bone, kit.trim, at(0, palm - 1.5, 0)));
-      list.push(part(ball(1), `fore${side}` as Bone, kit.gloves, at(0, palm + 0.3, 0.1, 1.95, 1.8, 1.9)));
+      c = mix( c, uTrim, band( -1.75, -0.55, p.y ) );
+      c = mix( c, uAccent, band( -1.45, -0.85, p.y ) );
+      // The yoke: a second colour over the shoulders, dipping at the middle.
+      c = mix( c, uAccent, edge( 5.95 + 0.42 * smoothstep( 0.4, 1.6, abs( p.x ) ), p.y ) * step( p.y, 8.5 ) * ( 1.0 - edge( 2.55, abs( p.x ) ) ) );
+      // Ribbing at the collar.
+      c = mix( c, uTrim, step( 8.5, p.y ) );
+      vec4 ink = vec4( 0.0 );
+      if ( vMat == 1 ) {
+        vec2 q = vec2( 0.5 - p.x / 5.6, ( p.y - 0.75 ) / 5.55 );
+        if ( q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 ) ink = texture2D( uPrint, vec2( q.x, 0.5 + q.y * 0.5 ) );
+      } else {
+        vec2 q = vec2( 0.5 + p.x / 5.8, ( p.y - 1.5 ) / 5.8 );
+        if ( q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 ) ink = texture2D( uPrint, vec2( q.x, q.y * 0.5 ) );
+      }
+      c = mix( c, ink.rgb / max( ink.a, 0.001 ), ink.a );
     }
-    // Pants, knee, sock with bands, and a skate on a steel blade.
-    const pants = ref ? 0x15171d : kit.pants;
-    list.push(part(limb(BODY.thigh - 0.4, 2.75 * wide, 2.35 * wide), `thigh${side}` as Bone, (x) => (!ref && -s * x > 2.2 * wide ? kit.trim : pants)));
-    list.push(part(ball(2.05 * wide), `shin${side}` as Bone, ref ? pants : kit.socks));
-    list.push(part(limb(BODY.shin - 0.6, 1.95 * wide, 1.5), `shin${side}` as Bone, ref ? pants : (_x, y) => (y > 1.8 && y < 2.8 ? kit.trim : y >= 2.8 && y < 3.7 ? kit.accent : kit.socks)));
-    if (goalie) {
-      list.push(part(new THREE.BoxGeometry(6, 13.4, 2.6, 1, 8, 1), `shin${side}` as Bone, (_x, y) => (y > 1.2 && y < 2.8 ? kit.jersey === 0xf1f5fb ? kit.trim : kit.jersey : y > 4.4 && y < 5.4 ? kit.accent : 0xeef2f8), at(0, 2, 2)));
+  } else if ( vMat == 2 ) {
+    if ( uStripes > 0.5 ) {
+      c = mix( vec3( 0.86 ), vec3( 0.012 ), step( 0.5, fract( p.x / 1.24 ) ) );
+    } else {
+      c = mix( c, uTrim, band( 0.98, 1.42, p.y ) );
+      c = mix( c, uAccent, band( 1.10, 1.30, p.y ) );
     }
-    const boot = `foot${side}` as Bone;
-    list.push(part(new THREE.BoxGeometry(2.3, 2, 4.8), boot, 0x15181f, at(0, 0, 0.7)));
-    list.push(part(new THREE.CylinderGeometry(1.35, 1.35, 2, 8), boot, 0x15181f, at(0, 1.2, -0.8)));
-    list.push(part(ball(1.15), boot, 0x2b313d, at(0, -0.1, 3)));
-    list.push(part(new THREE.BoxGeometry(0.55, 0.9, 5.6), boot, 0xe6ecf4, at(0, -1.35, 0.7)));
+  } else if ( vMat == 3 ) {
+    c = mix( c, uTrim, band( 1.22, 1.62, p.x ) * 0.92 );
+  } else if ( vMat == 4 ) {
+    c = mix( c, uTrim, band( 1.55, 2.95, p.y ) );
+    c = mix( c, uAccent, band( 1.92, 2.58, p.y ) );
+    // Clear tape round the shin pads.
+  } else if ( vMat == 6 ) {
+    c = mix( c, uColour[ 24 ] * 0.8 + c * 0.18, clamp( p.x, 0.0, 1.0 ) * uBeard );
+  } else if ( vMat == 18 ) {
+    c = mix( c, uColour[ 0 ], band( 2.55, 5.6, p.y ) );
+    c = mix( c, uAccent, band( 2.45, 2.75, p.y ) + band( -5.4, -4.7, p.y ) );
+    c = mix( c, uColour[ 0 ], band( -4.35, -0.85, p.y ) * edge( 0.2, p.x + 0.35 * p.y + 1.2 ) );
+  } else if ( vMat == 19 ) {
+    c = mix( c, uColour[ 0 ], band( 0.15, 9.0, p.y * 0.8 + 0.25 * p.x ) );
+  } else if ( vMat == 20 ) {
+    c = mix( c, uTrim, band( 0.0, 0.5, abs( p.x ) - 0.55 + 0.5 * p.y ) );
+    c = mix( c, uAccent, 1.0 - edge( -0.95, p.y ) );
   }
+  return c * vTint.rgb;
+}
+`;
 
-  if (!ref) {
-    // The stick bone's +y runs from the butt down to the heel; the blade lies ahead of it (+z) and across.
-    const long = BODY.stick;
-    // Its own +x is the figure's right, because it hangs downward.
-    const inward = goalie ? -look.hand : look.hand;
-    list.push(part(new THREE.BoxGeometry(0.75, long, 0.75, 1, 8, 1), 'stick', (_x, y) => (y < 1.4 ? 0xf4f6fa : y > long * 0.62 && y < long * 0.72 ? kit.accent : 0xc9964e), at(0, long / 2, 0)));
-    if (goalie) list.push(part(new THREE.BoxGeometry(2, 6.6, 0.6), 'stick', 0xd9ad68, at(0, long - 3.4, 0)));
-    list.push(part(new THREE.BoxGeometry(goalie ? 6.2 : 4.6, goalie ? 1.6 : 1.35, 0.5), 'stick', (x) => (inward * x > 0.6 ? 0x1c1f27 : 0xc9964e), at(inward * (goalie ? 2.7 : 2), long - 0.2, 0.25, 1, 1, 1, 0, 0, 0)));
-  }
-  const merged = mergeGeometries(list);
-  for (const g of list) g.dispose();
-  if (!merged) throw new Error('the figure could not be built');
-  return merged;
+export interface Uniforms {
+  uColour: { value: THREE.Color[] };
+  uFinish: { value: THREE.Vector2[] };
+  uTrim: { value: THREE.Color };
+  uAccent: { value: THREE.Color };
+  uBeard: { value: number };
+  uStripes: { value: number };
+  /** 1 for things with no print on them: the ice machine. */
+  uPlain: { value: number };
+  uPrint: { value: THREE.Texture };
+  uTime: { value: number };
+  uFlap: { value: number };
 }
 
-/** Three flat tones: the shading of a 16-bit sprite. */
-let ramp: THREE.DataTexture | null = null;
-export function toneRamp(): THREE.DataTexture {
-  if (!ramp) {
-    ramp = new THREE.DataTexture(new Uint8Array([120, 176, 226, 255]), 4, 1, THREE.RedFormat);
-    ramp.minFilter = ramp.magFilter = THREE.NearestFilter;
-    ramp.needsUpdate = true;
-  }
-  return ramp;
-}
-
-/** Redraw a mesh upside down below the ice, dimmed: its reflection. */
-export function reflected(material: THREE.Material): THREE.Material {
-  const m = material.clone();
-  // Upside down, front faces turn into back faces.
-  m.side = THREE.BackSide;
+export function dressed(uniforms: Uniforms, side: THREE.Side = THREE.DoubleSide): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ side });
   m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `vec4 flipped = modelMatrix * vec4( transformed, 1.0 );
-       flipped.y = -flipped.y;
-       vec4 mvPosition = viewMatrix * flipped;
-       gl_Position = projectionMatrix * mvPosition;`,
-    );
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n vPut = aUv; vTint = aTint; vMat = int( aMat + 0.5 );\n${VERTEX_FLAP}`);
+    shader.fragmentShader =
+      FRAGMENT_HEAD +
+      shader.fragmentShader
+        .replace('#include <color_fragment>', 'diffuseColor.rgb = dress();')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = uFinish[ vMat ].x;')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uFinish[ vMat ].y;')
+        .replace(
+          '#include <aomap_fragment>',
+          /* glsl */ `
+          // Folds and hollows: the baked shade takes the bounced light, and some of the lamps' too.
+          float open = vTint.a;
+          float ambientOcclusion = open * open;
+          reflectedLight.indirectDiffuse *= ambientOcclusion;
+          reflectedLight.indirectSpecular *= ambientOcclusion;
+          reflectedLight.directDiffuse *= mix( 0.35, 1.0, smoothstep( 0.25, 0.85, open ) );
+          reflectedLight.directSpecular *= smoothstep( 0.15, 0.7, open );
+          if ( vMat <= 2 || vMat == 4 || vMat == 22 ) {
+            // Knit catches light at its edges.
+            float rim = pow( 1.0 - clamp( dot( normal, normalize( vViewPosition ) ), 0.0, 1.0 ), 3.0 );
+            reflectedLight.indirectDiffuse += diffuseColor.rgb * rim * 0.35 * open;
+          } else if ( vMat == 6 ) {
+            reflectedLight.indirectDiffuse *= vec3( 1.12, 0.98, 0.94 );
+          }`,
+        );
   };
-  m.customProgramCacheKey = () => 'reflected';
+  m.customProgramCacheKey = () => 'dressed';
   return m;
 }
 
-const BODY_MATERIAL = (): THREE.MeshToonMaterial => new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: toneRamp() });
+// ---- geometry
 
-function outlineMaterial(): THREE.Material {
-  const m = new THREE.MeshBasicMaterial({ color: 0x0a0e1c, side: THREE.BackSide });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed += normalize( normal ) * 0.42;');
-  };
-  m.customProgramCacheKey = () => 'outline';
-  return m;
+const cache = new Map<string, THREE.BufferGeometry>();
+
+/** Geometry shared by everyone who wears the same things. Kept for the life of the page. */
+export function geometryOf(key: string, model: Model, groups: readonly string[]): THREE.BufferGeometry {
+  const have = cache.get(key);
+  if (have) return have;
+  const g: Group = joinGroups(model, groups);
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(g.position, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(g.normal, 4, true));
+  out.setAttribute('aUv', new THREE.BufferAttribute(g.uv, 2));
+  out.setAttribute('aTint', new THREE.BufferAttribute(g.tint, 4, true));
+  out.setAttribute('aMat', new THREE.BufferAttribute(g.material, 1));
+  out.setAttribute('skinIndex', new THREE.BufferAttribute(g.bones, 4));
+  out.setAttribute('skinWeight', new THREE.BufferAttribute(g.weights, 4, true));
+  out.setIndex(new THREE.BufferAttribute(g.index, 1));
+  out.computeBoundingSphere();
+  cache.set(key, out);
+  return out;
 }
+
+// ---- bones
 
 const X = new THREE.Vector3();
 const Y = new THREE.Vector3();
 const Z = new THREE.Vector3();
-const M = new THREE.Matrix4();
 
-/** Number on the back: drawn once a player, on his jersey colour. */
-function numberTexture(text: string, colour: number, edge: number): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  [c.width, c.height] = [64, 64];
-  const g = c.getContext('2d');
-  if (g) {
-    g.font = '900 52px "Arial Black", Impact, sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.lineJoin = 'round';
-    g.lineWidth = 9;
-    g.strokeStyle = `#${edge.toString(16).padStart(6, '0')}`;
-    g.strokeText(text, 32, 35, 60);
-    g.fillStyle = `#${colour.toString(16).padStart(6, '0')}`;
-    g.fillText(text, 32, 35, 60);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+/** A frame at `at` whose y runs along `y`, and whose z is as near `z` as it can be. The sculpting builds the same ones. */
+function set(m: THREE.Matrix4, at: V3, y: V3, z: V3): void {
+  Y.set(...y).normalize();
+  X.crossVectors(Y, Z.set(...z));
+  if (X.lengthSq() < 1e-8) X.set(1, 0, 0);
+  X.normalize();
+  Z.crossVectors(X, Y);
+  m.makeBasis(X, Y, Z).setPosition(at[0], at[1], at[2]);
 }
+
+const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const F: V3 = [0, 0, 1];
+
+type Stance = Pick<Joints, 'pelvis' | 'up' | 'hips' | 'shoulders' | 'elbows' | 'hands' | 'knees' | 'feet' | 'head'>;
+
+/** Every bone's frame, in the order the files list them. */
+function place(out: THREE.Matrix4[], j: Stance, k: Keys | null): void {
+  const twist = k?.twist ?? 0;
+  const up = j.up;
+  // Lying down, his front is where his chest faces, not where he was going.
+  const front: V3 = [0, -up[2], Math.max(0.02, up[1])];
+  const chest: V3 = [front[0] + Math.sin(twist), front[1], front[2] * Math.cos(twist)];
+  set(out[0] as THREE.Matrix4, j.pelvis, up, front);
+  set(out[1] as THREE.Matrix4, j.pelvis, up, chest);
+  const look = k?.look ?? F;
+  // The head: z along the gaze, y as near up as that allows.
+  Z.set(...look).normalize();
+  X.crossVectors(Y.set(up[0] * 0.5, 0.6 + Math.abs(up[1]) * 0.5, up[2] * 0.2), Z).normalize();
+  Y.crossVectors(Z, X);
+  (out[2] as THREE.Matrix4).makeBasis(X, Y, Z).setPosition(...j.head);
+  for (const i of [0, 1] as const) {
+    const s = i === 0 ? 1 : -1;
+    set(out[3 + i] as THREE.Matrix4, j.shoulders[i], minus(j.elbows[i], j.shoulders[i]), F);
+    const fore = minus(j.hands[i], j.elbows[i]);
+    set(out[5 + i] as THREE.Matrix4, j.elbows[i], fore, F);
+    const thumb: V3 = k ? k.thumbs[i] : [0, 1, 0];
+    // The hand: y up the shaft exactly, z on from the forearm as near as it can.
+    if (k) set(out[7 + i] as THREE.Matrix4, j.hands[i], thumb, fore);
+    else {
+      const l = Math.hypot(...fore);
+      const d: V3 = [fore[0] / l, fore[1] / l, fore[2] / l];
+      set(out[7 + i] as THREE.Matrix4, j.hands[i], [-d[0] * d[1], 1 - d[1] * d[1], -d[2] * d[1]], d);
+    }
+    const knee: V3 = k ? k.poles[i] : F;
+    set(out[9 + i] as THREE.Matrix4, j.hips[i], minus(j.knees[i], j.hips[i]), k ? knee : F);
+    const shin = minus(j.feet[i], j.knees[i]);
+    set(out[11 + i] as THREE.Matrix4, j.knees[i], shin, k ? knee : F);
+    const l = Math.hypot(...shin) || 1;
+    const toe: V3 = k ? k.toes[i] : [s * 0.12, 0, 1];
+    // A skate he is standing on tips with the leg, but only so far as an edge does; one off the ice follows the shin.
+    const stand = Math.max(0, -shin[1] / l);
+    const tip = k ? (stand > 0.5 ? 0.45 : 1) : 0;
+    set(out[13 + i] as THREE.Matrix4, j.feet[i], [(-shin[0] / l) * tip, (-shin[1] / l) * tip + (1 - tip), (-shin[2] / l) * tip * (stand > 0.5 ? 0.25 : 1)], toe);
+  }
+  if (k) {
+    const u = k.shaft;
+    const l = Math.hypot(...u) || 1;
+    const d: V3 = [-u[0] / l, -u[1] / l, -u[2] / l];
+    set(out[15] as THREE.Matrix4, [k.heel[0] - d[0] * BODY.stick, k.heel[1] - d[1] * BODY.stick, k.heel[2] - d[2] * BODY.stick], d, k.blade);
+    // The blade: its length the way the pose says, standing up from the ice.
+    const b = k.blade;
+    const bl = Math.hypot(...b) || 1;
+    const n: V3 = [b[0] / bl, b[1] / bl, b[2] / bl];
+    const flat = Math.max(0, 1 - Math.max(0, k.heel[1] - 0.5) * 0.8);
+    const lift: V3 = [-d[0] * (1 - flat) , flat - d[1] * (1 - flat), -d[2] * (1 - flat)];
+    const along = lift[0] * n[0] + lift[1] * n[1] + lift[2] * n[2];
+    set(out[16] as THREE.Matrix4, k.heel, [lift[0] - n[0] * along, lift[1] - n[1] * along, lift[2] - n[2] * along], n);
+  }
+}
+
+const binds = new Map<Model, THREE.Matrix4[]>();
+
+function bindOf(model: Model): THREE.Matrix4[] {
+  let b = binds.get(model);
+  if (!b) {
+    b = model.bones.map(() => new THREE.Matrix4());
+    place(b, model.joints as unknown as Stance, null);
+    for (const m of b) m.invert();
+    binds.set(model, b);
+  }
+  return b;
+}
+
+export interface FigureModels { fine: Model; plain: Model }
 
 export class Figure {
   readonly root = new THREE.Group();
+  private readonly frames: THREE.Matrix4[];
   private readonly bones: THREE.Bone[];
-  private readonly meshes: THREE.SkinnedMesh[] = [];
+  private readonly fine: THREE.SkinnedMesh;
+  /** The same man in fewer triangles: his shadow and his reflection. */
+  private readonly plain: THREE.SkinnedMesh;
+  private readonly visor: THREE.Mesh | null = null;
+  private readonly uniforms: Uniforms;
   private readonly junk: { dispose(): void }[] = [];
+  private readonly seen: THREE.Material;
+  private readonly unseen: THREE.Material;
 
-  constructor(look: FigureLook, number: string, options: { reflect: boolean; shadow: boolean }) {
-    const geometry = build(look);
-    this.bones = BONES.map(() => new THREE.Bone());
-    // The bones are placed outright each frame, so the figure is modelled with every one at rest at the origin.
-    const skeleton = new THREE.Skeleton(this.bones, this.bones.map(() => new THREE.Matrix4()));
+  constructor(files: FigureModels, look: FigureLook, options: { light: boolean }) {
+    const main = options.light ? files.plain : files.fine;
+    const palette = colours(look);
+    const print = printing(look);
+    this.uniforms = {
+      uColour: { value: main.mats.map((m) => new THREE.Color(palette[m] ?? 0xff00ff)) },
+      uFinish: { value: main.mats.map((m) => new THREE.Vector2(...(FINISH[m] ?? [0.5, 0]))) },
+      uTrim: { value: new THREE.Color(look.kit.trim) },
+      uAccent: { value: new THREE.Color(look.kit.accent) },
+      uBeard: { value: look.beard },
+      uStripes: { value: look.kind === 'referee' ? 1 : 0 },
+      uPlain: { value: 0 },
+      uPrint: { value: print },
+      uTime: { value: 0 },
+      uFlap: { value: 0 },
+    };
+    // Hair is asked for by number in the shader: keep it last.
+    this.frames = main.bones.map(() => new THREE.Matrix4());
+    this.bones = main.bones.map(() => new THREE.Bone());
+    const skeleton = new THREE.Skeleton(this.bones, bindOf(main));
     for (const b of this.bones) {
       b.matrixAutoUpdate = false;
       this.root.add(b);
     }
-    const add = (material: THREE.Material, order: number): THREE.SkinnedMesh => {
-      const mesh = new THREE.SkinnedMesh(geometry, material);
-      mesh.bind(skeleton, new THREE.Matrix4());
-      mesh.frustumCulled = false;
-      mesh.renderOrder = order;
-      this.root.add(mesh);
-      this.meshes.push(mesh);
-      this.junk.push(material);
-      return mesh;
+    const face = look.kind === 'goalie' ? [] : look.face === 'cage' ? ['cage'] : [];
+    const wear = ['body', 'helmet', ...face];
+    const mesh = (model: Model, tag: string, material: THREE.Material): THREE.SkinnedMesh => {
+      const m = new THREE.SkinnedMesh(geometryOf(`${look.kind}/${tag}/${wear.join('+')}`, model, wear), material);
+      m.bind(skeleton, new THREE.Matrix4());
+      m.frustumCulled = false;
+      this.root.add(m);
+      return m;
     };
-    const body = add(BODY_MATERIAL(), 4);
-    body.castShadow = options.shadow;
-    add(outlineMaterial(), 3);
-    if (options.reflect) add(reflected(BODY_MATERIAL()), 0);
-    this.junk.push(geometry, skeleton);
-    if (number) {
-      const map = numberTexture(number, look.kit.number, look.kit.accent);
-      const material = new THREE.MeshToonMaterial({ map, transparent: true, gradientMap: toneRamp(), alphaTest: 0.4 });
-      // Bent round the back like cloth.
-      const plate = new THREE.CylinderGeometry(4.9, 4.9, 6.4, 8, 1, true, Math.PI - 0.72, 1.44);
-      const back = new THREE.Mesh(plate, material);
-      back.scale.set(look.kind === 'goalie' ? 1.2 : 1.02, 1, look.kind === 'goalie' ? 0.96 : 0.8);
-      back.position.set(0, 5.1, 0);
-      back.renderOrder = 5;
-      (this.bones[1] as THREE.Bone).add(back);
-      this.junk.push(map, material, plate);
+    this.seen = dressed(this.uniforms);
+    this.unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    this.fine = mesh(main, options.light ? 'plain' : 'fine', this.seen);
+    this.plain = mesh(files.plain, 'plain', this.unseen);
+    this.plain.castShadow = true;
+    this.plain.visible = !options.light;
+    this.fine.receiveShadow = !options.light;
+    if (look.kind !== 'goalie' && look.face === 'visor') {
+      const glass = new THREE.MeshStandardMaterial({ color: 0xbfd2dc, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false });
+      this.visor = new THREE.SkinnedMesh(geometryOf(`${look.kind}/visor`, main, ['visor']), glass);
+      (this.visor as THREE.SkinnedMesh).bind(skeleton, new THREE.Matrix4());
+      this.visor.frustumCulled = false;
+      this.visor.renderOrder = 3;
+      this.root.add(this.visor);
+      this.junk.push(glass);
     }
+    this.root.scale.set(look.width, 1, look.width);
+    this.junk.push(print, this.seen, this.unseen, skeleton);
   }
 
-  private place(bone: Bone, from: V3, to: V3, front: V3): void {
-    // The bone's +y runs from `from` to `to`; its +z stays as near `front` as it can.
-    Y.set(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
-    X.crossVectors(Y, Z.set(...front));
-    if (X.lengthSq() < 1e-6) X.set(1, 0, 0);
-    X.normalize();
-    Z.crossVectors(X, Y);
-    M.makeBasis(X, Y, Z).setPosition(from[0], from[1], from[2]);
-    (this.bones[BONES.indexOf(bone)] as THREE.Bone).matrix.copy(M);
-  }
-
-  pose(keys: Keys, look: { kind: FigureLook['kind'] }): void {
+  pose(keys: Keys, time: number, flap: number): void {
     const j = joints(keys);
-    const F: V3 = [0, 0, 1];
-    const chest: V3 = [j.neck[0] - j.pelvis[0], j.neck[1] - j.pelvis[1], j.neck[2] - j.pelvis[2]];
-    // Lying down, his front is where his chest faces, not where he was going.
-    const front: V3 = [0, -chest[2], Math.max(0.01, chest[1])];
-    this.place('torso', j.pelvis, j.neck, front);
-    this.place('pelvis', j.pelvis, [j.pelvis[0] + chest[0] * 0.5, j.pelvis[1] + chest[1], j.pelvis[2] + chest[2] * 0.5], front);
-    const l = Math.hypot(...chest) || 1;
-    const head: V3 = [j.neck[0] + (chest[0] / l) * 2.9, j.neck[1] + (chest[1] / l) * 1.6 + 1.6, j.neck[2] + (chest[2] / l) * 2.2 + 0.4];
-    const gaze: V3 = [j.look[0] - head[0], j.look[1] - head[1], j.look[2] - head[2]];
-    // The head: +z along the gaze.
-    Z.set(...gaze).normalize();
-    X.crossVectors(Y.set(0, 1, 0), Z).normalize();
-    Y.crossVectors(Z, X);
-    M.makeBasis(X, Y, Z).setPosition(head[0], head[1], head[2]);
-    (this.bones[2] as THREE.Bone).matrix.copy(M);
-    for (const i of [0, 1] as const) {
-      const s = i === 0 ? 'L' : 'R';
-      this.place(`upper${s}` as Bone, j.shoulders[i], j.elbows[i], F);
-      this.place(`fore${s}` as Bone, j.elbows[i], j.hands[i], look.kind === 'goalie' ? [0, 0.3, 1] : F);
-      this.place(`thigh${s}` as Bone, j.hips[i], j.knees[i], F);
-      this.place(`shin${s}` as Bone, j.knees[i], j.feet[i], F);
-      // Boots stay level while he is on them and follow the shin when he is not.
-      const shin: V3 = [j.feet[i][0] - j.knees[i][0], j.feet[i][1] - j.knees[i][1], j.feet[i][2] - j.knees[i][2]];
-      const standing = -shin[1] / (Math.hypot(...shin) || 1);
-      const upright: V3 = standing > 0.45 ? [0, 1, 0] : [-shin[0], -shin[1], -shin[2]];
-      const toe: V3 = standing > 0.45 ? [i === 0 ? 0.22 : -0.22, 0, 1] : [0, 1, 0.4];
-      this.place(`foot${s}` as Bone, j.feet[i], [j.feet[i][0] + upright[0], j.feet[i][1] + upright[1], j.feet[i][2] + upright[2]], toe);
-    }
-    // The stick hangs from the top hand toward the heel.
-    this.place('stick', j.butt, j.heel, F);
+    place(this.frames, j, { ...keys, feet: j.feet, hands: j.hands });
+    this.bones.forEach((b, i) => b.matrix.copy(this.frames[i] as THREE.Matrix4));
+    this.uniforms.uTime.value = time;
+    this.uniforms.uFlap.value = flap;
+  }
+
+  /** For the mirror pass the plain copy is what is drawn; for the picture, the fine one. */
+  mirror(on: boolean): void {
+    this.fine.visible = !on;
+    this.plain.material = on ? this.seen : this.unseen;
+    if (this.visor) this.visor.visible = !on;
+  }
+
+  /** Skip the fine copy when he is nowhere in the picture. */
+  show(fine: boolean): void {
+    this.fine.visible = fine;
+    if (this.visor) this.visor.visible = fine;
   }
 
   dispose(): void {

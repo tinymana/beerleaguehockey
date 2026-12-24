@@ -276,6 +276,12 @@ The biggest risk is arcade feel, which no document can settle, so it is tackled 
 - **Created players** (`src/dynasty/createdPlayer.ts`, pure): a draft (choices only) and confirmed players (DNA rolled once). Versioned; a damaged confirmed player makes the read fail rather than vanish. `src/app/createdPlayerStore.ts` keeps it in local storage and sets a damaged save aside.
 - **Wider influence registry:** `src/dynasty/data/influencesExtended.ts` is one packed string, parsed on first use.
 
-## 2.5D view (v0.25.0)
+## 2.5D view (v0.25.0, realistic since v0.26.0)
 
-`src/match/view3d/` is a second view of the same simulation, beside `src/match/view/`. `SkatingScene` steps the sim, then hands `Rink3D` the state to draw (`frame`) and the events that happened (`events`); `toScreen` gives back where a spot on the ice is in the picture, for tags and the arrow. It obeys the same boundaries: it may import `core` and `match/sim`, never `app` or `dynasty`. three.js is used only here. The drawing size follows the window and drops by a quarter after a slow spell (`Sharpness` in `src/app/rinkCanvas.ts`).
+`src/match/view3d/` is a second view of the same simulation, beside `src/match/view/`. `SkatingScene` steps the sim, then hands `Rink3D` the state to draw (`frame`) and the events that happened (`events`); `toScreen` gives back where a spot on the ice is in the picture, for tags and the arrow. It obeys the same boundaries: it may import `core` and `match/sim`, never `app` or `dynasty`. three.js is used only here.
+
+- **Figures** are sculpted offline (`scripts/art/sculpt/`) and written as small binaries: 28 bytes a point (place, material, normal, garment coordinates, tint and shade, four bones) after a JSON header that holds the stance they were sculpted in and the size of a unit. `model.ts` reads them; `figure.ts` places 17 bones straight from the pose and has one shader look the material up by number, so a whole man is a few draw calls. Stripes, crest, name and number are printed from the garment coordinates, so they sit on the folds.
+- **Ice** is painted once, scratched as the period goes on, and reflects by drawing the scene again from under the sheet at a lower size.
+- **The picture** is drawn in high range with four samples, then exposed, bloomed, graded and grained in `post.ts`.
+- **Words** are a page layer (`#tv`, `src/app/broadcast.ts`) fed one plain `TvState` a frame. Phaser's camera is hidden in this view but its scene still runs the game, input and sound.
+- **Slow machines.** `Sharpness` (`src/app/rinkCanvas.ts`) softens the picture after a slow spell, then rebuilds the view with `light` on: plain copies of the figures, no reflection, shadows or bloom. Phones start there.

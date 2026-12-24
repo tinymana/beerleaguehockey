@@ -6,6 +6,7 @@ import { DEFAULT_RULES, RULE_ROWS, cycleRule, isDefault, ruleText, saveRules } f
 import { gameRules, seasonPlay, tuningPanel } from './session';
 import { setTitleArtVisible } from './stage';
 import { sound } from './sound';
+import { forgetPlainRink } from './rinkCanvas';
 
 interface MenuItem {
   label: string;
@@ -265,6 +266,7 @@ export class TitleScene extends Phaser.Scene {
     const rule = RULE_ROWS[this.optionAt];
     if (!rule) return;
     gameRules.current = cycleRule(gameRules.current, rule.key, step);
+    if (rule.key === 'view3d') forgetPlainRink();
     sound.setOn(gameRules.current.sound);
     sound.wake();
     sound.blip();

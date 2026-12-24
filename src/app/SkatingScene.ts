@@ -44,7 +44,9 @@ import { Rink3D } from '../match/view3d/Rink3D';
 import { PICKUP_COLOURS } from '../match/view3d/kits';
 import { SKILL_LEVELS, LEVELS, SKILL, atLevel, skillFromRatings, turnout } from '../match/sim/skill';
 import { Hud } from './hud';
-import { Sharpness, crestImage, rinkCanvas, showRink } from './rinkCanvas';
+import { Broadcast } from './broadcast';
+import type { TvCard, TvPanel, TvState } from './broadcast';
+import { Sharpness, crestImage, plainRink, readyRink, rinkCanvas, rinkModels, showRink } from './rinkCanvas';
 import { sound } from './sound';
 
 const STRIDE_LENGTH = 11;
@@ -58,6 +60,8 @@ const AWAY_TINT = 0xffc94d;
 const SPLASH_TIME = 1.3;
 /** Seconds of the ice machine at work before the intermission numbers cover it. */
 const BREAK_LOOK = 6;
+/** Have we already waited once for the 2.5D rink's files? */
+let waited = false;
 /** Seconds a goalie holds a save pose. */
 const SAVE_POSE_TIME = 0.45;
 
@@ -76,8 +80,17 @@ export class SkatingScene extends Phaser.Scene {
   private arena: ArenaRenderer | null = null;
   /** The 2.5D rink (Decision 108), or null: Classic is chosen, or this browser has no 3D. */
   private rink3d: Rink3D | null = null;
+  private openRink: (light: boolean) => Rink3D | null = () => null;
+  /** The rink without reflections, cast shadows or glow: phones, and computers the full one is too much for. */
+  private plain = false;
   private sharp = new Sharpness();
+  /** Nothing is set up yet: the 2.5D rink's files are still loading. */
+  private waiting = false;
   private hud: Hud | null = null;
+  /** The television graphics that go with the 2.5D rink; the pixel-font screens stay with the overhead one. */
+  private tv: Broadcast | null = null;
+  /** What the television graphics have to place in the picture this frame. */
+  private spots: Pick<TvState, 'you' | 'mate'> = { you: null, mate: null };
   private colours: [number, number] = [PICKUP_COLOURS[0], PICKUP_COLOURS[1]];
   private hint!: Phaser.GameObjects.BitmapText;
   private bannerPlate!: Phaser.GameObjects.Rectangle;
@@ -148,6 +161,17 @@ export class SkatingScene extends Phaser.Scene {
 
   create(): void {
     setTitleArtVisible(false);
+    if (gameRules.current.view3d && !waited && !rinkModels()) {
+      // The figures are still on their way (a slow connection): wait for them, or for word that they are not coming.
+      addText(this, GAME_WIDTH / 2, GAME_HEIGHT / 2, 'Getting the ice ready...', UI.ice).setOrigin(0.5, 0.5);
+      void readyRink().then(() => {
+        waited = true;
+        if (this.scene.isActive()) this.scene.restart();
+      });
+      this.waiting = true;
+      return;
+    }
+    this.waiting = false;
     this.sim = new SkatingSim(tuning);
     this.accumulator = 0;
     this.bannerTimer = 0;
@@ -207,18 +231,24 @@ export class SkatingScene extends Phaser.Scene {
     if (me) this.time.delayedCall(400, () => this.flash(`${me.number} ${me.last} is in the line-up`, 1.6));
     // The picture: the 2.5D rink, unless Classic is chosen or 3D is not to be had.
     this.colours = this.season ? [teamColour(this.season.sides.teams[0].id), teamColour(this.season.sides.teams[1].id)] : [PICKUP_COLOURS[0], PICKUP_COLOURS[1]];
-    const canvas = gameRules.current.view3d ? rinkCanvas() : null;
+    const files = gameRules.current.view3d ? rinkModels() : null;
+    const canvas = files ? rinkCanvas() : null;
     this.sharp = new Sharpness();
-    this.rink3d = canvas
+    this.openRink = (light) => canvas && files
       ? Rink3D.create(canvas, {
           sim: this.sim,
+          models: files,
           colours: this.colours,
-          players: this.roster.map((p, i) => ({ number: p.number, hand: (mine && p.createdId === mine.id ? mine.profile.shoots === 'L' : (p.number + i) % 5 < 3) ? 1 : -1 })),
+          names: [SIDES.names[0], SIDES.names[1]],
+          players: this.roster.map((p, i) => ({ number: p.number, name: p.last, hand: (mine && p.createdId === mine.id ? mine.profile.shoots === 'L' : (p.number + i) % 5 < 3) ? 1 : -1 })),
           crest: crestImage(),
           oddGear: this.season ? LEVELS.silver.oddGear : LEVELS[level].oddGear,
-          light: isTouch(),
+          light,
+          near: isTouch(),
         })
       : null;
+    this.plain = isTouch() || plainRink();
+    this.rink3d = this.openRink(this.plain);
     this.arena = this.rink3d ? null : new ArenaRenderer(this, this.cache.json.get(REGISTRY_KEY) as ArenaRegistry, arenaConfig(arenaChoice.id), rink, this.tilt);
     this.worldHeight = this.arena?.worldHeight ?? GAME_HEIGHT;
     showRink(this.rink3d !== null);
@@ -280,6 +310,9 @@ export class SkatingScene extends Phaser.Scene {
       bars.fillRect(0, GAME_HEIGHT - 12, GAME_WIDTH, 12);
       this.fixed(addText(this, 4, 3, 'Shooting practice', UI.gold));
     }
+    this.tv = this.rink3d ? new Broadcast(this.colours, (i) => this.rink3d?.portrait(i) ?? '') : null;
+    // Everything the scene itself draws over the 2.5D rink is words, and the television graphics say them.
+    this.cameras.main.setVisible(this.tv === null);
     this.notePlate = this.add.rectangle(GAME_WIDTH / 2, 11, 10, 13, UI.navy, 0.85).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
     this.hudGoals = this.fixed(addText(this, GAME_WIDTH - 4, 3, matchMode.teams ? '' : 'Goals 0', UI.white).setOrigin(1, 0));
     this.hudSpeed = this.fixed(addText(this, 4, GAME_HEIGHT - 9, '', UI.ice));
@@ -374,6 +407,8 @@ export class SkatingScene extends Phaser.Scene {
       tuningPanel().hide();
       this.arena?.destroy();
       this.arena = null;
+      this.tv?.dispose();
+      this.tv = null;
       this.rink3d?.dispose();
       this.rink3d = null;
       showRink(false);
@@ -382,6 +417,7 @@ export class SkatingScene extends Phaser.Scene {
   }
 
   update(_time: number, deltaMs: number): void {
+    if (this.waiting) return;
     const pad = readPad(this);
     if (this.padSelect.pressed(pad.select)) tuningPanel().toggle();
     if (!matchMode.teams && this.padAlt.pressed(pad.alt)) this.sim.resetPuck();
@@ -444,7 +480,13 @@ export class SkatingScene extends Phaser.Scene {
       this.wearTimer = 0;
       this.arena?.refreshWear();
     }
-    this.sharp.note(deltaMs);
+    this.sharp.note();
+    if (this.rink3d && this.sharp.struggling && !this.plain) {
+      this.plain = true;
+      this.rink3d.dispose();
+      this.rink3d = this.openRink(true);
+      this.sharp.eased();
+    }
     const me = this.sim.skater;
     const live = this.sim.match === null || this.sim.match.phase === 'play' || this.sim.match.phase === 'shootout';
     sound.rink(live ? Math.min(1, Math.hypot(me.vx, me.vy) / tuning.maxSpeed) : 0, me.pushing, Math.min(deltaMs, 100) / 1000);
@@ -667,12 +709,12 @@ export class SkatingScene extends Phaser.Scene {
     const scored = m && m.phase === 'whistle' && m.reason === 'goal' ? m.goals[m.goals.length - 1] : undefined;
     const won = m && m.phase === 'final' && m.winner !== null ? m.winner : -1;
     view.resize(...this.sharp.size());
-    view.frame({ alpha, dt, prev: this.prevSkaters, prevPuck: { x: this.prev.px, y: this.prev.py }, poses: this.goaliePoses, mate: mate ? mate.index : -1, lead: tuning.cameraLookahead, celebrating: scored ? scored.team : won });
+    view.frame({ alpha, dt, prev: this.prevSkaters, prevPuck: { x: this.prev.px, y: this.prev.py }, poses: this.goaliePoses, mate: mate ? mate.index : -1, lead: tuning.cameraLookahead, celebrating: scored ? scored.team : won, focus: scored ? scored.scorer : -1 });
     // The gold arrow over his head: at the edge of the picture, pointing the way, when he is out of it.
     const head = view.toScreen(skater.x, skater.y, 33);
     const [hx, hy] = [head.x * GAME_WIDTH, head.y * GAME_HEIGHT];
     const x = Math.max(10, Math.min(GAME_WIDTH - 10, hx));
-    const y = Math.max(46, Math.min(GAME_HEIGHT - 14, hy));
+    const y = Math.max(this.tv ? 30 : 46, Math.min(GAME_HEIGHT - 14, hy));
     const lost = Math.hypot(x - hx, y - hy) > 6;
     this.arrow
       .setScrollFactor(0)
@@ -690,6 +732,13 @@ export class SkatingScene extends Phaser.Scene {
     tag(this.nameText, this.namePlate, named && !lost ? nameTag(this.roster, this.sim.controlled) : '', skater);
     tag(this.mateText, this.matePlate, named && mate ? numberTag(this.roster, mate.index) : '', mate);
     this.chargeBar.clear();
+    const share = (x: number, y: number): { x: number; y: number } => ({ x: x / GAME_WIDTH, y: y / GAME_HEIGHT });
+    const under = view.toScreen(skater.x, skater.y + 15);
+    const near = scored !== undefined;
+    this.spots = {
+      you: mine && !near ? { ...(lost ? share(x, y) : { x: head.x, y: Math.max(0.1, head.y - 0.02) }), tag: under, name: named ? nameTag(this.roster, this.sim.controlled) : '', lost: lost ? Math.atan2(hy - y, hx - x) - Math.PI / 2 : null } : null,
+      mate: named && mate ? { ...view.toScreen(mate.x, mate.y + 15), text: numberTag(this.roster, mate.index) } : null,
+    };
   }
 
   /** Everything written on the screen, whichever rink is under it. */
@@ -733,6 +782,70 @@ export class SkatingScene extends Phaser.Scene {
     }
     this.bannerPlate.setVisible(this.banner.visible).setSize(Math.ceil(this.banner.width) + 24, 33);
     this.bannerPlate.setOrigin(0.5, 0.5);
+    if (this.tv) this.tv.update(this.television());
+  }
+
+  /** The state of the game as the television graphics want it. */
+  private television(): TvState {
+    const m = this.sim.match;
+    const { skater } = this.sim;
+    const [home, away] = this.sim.score;
+    const banner = this.bannerTimer > 0 ? this.banner.text : '';
+    if (!m) {
+      const st = this.sim.stats;
+      return { bug: null, plate: null, ...this.spots, note: `Shots ${st.shots}   Saves ${st.saves}   Iron ${st.posts + st.crossbars}   Goals ${this.sim.goals}${st.last ? `   ${st.last}` : ''}`, banner, hint: this.hint.text, card: null, panel: null };
+    }
+    const stopped = m.phase === 'whistle';
+    const scored = stopped && m.reason === 'goal' ? m.goals[m.goals.length - 1] : undefined;
+    const called = stopped && m.reason === 'penalty' ? m.penalties[m.penalties.length - 1] : undefined;
+    let card: TvCard | null = null;
+    if (scored) {
+      const [, name = '', detail = '', foot = ''] = goalCardLines(m, scored, this.roster, [home, away]);
+      card = { kind: 'goal', team: scored.team, head: `${SIDES.names[scored.team]} goal${scored.powerPlay ? ' - power play' : ''}`, name, detail, foot, index: scored.scorer };
+    } else if (called) {
+      const [head = '', name = '', detail = '', foot = ''] = penaltyCardLines(m, called, this.roster);
+      card = { kind: 'penalty', team: called.team, head, name, detail, foot, index: called.skater };
+    }
+    const who = this.roster[this.sim.controlled];
+    const showing = this.panel.visible;
+    const live = !showing && m.phase !== 'intermission' && m.phase !== 'final';
+    return {
+      bug: this.hud?.last ?? null,
+      plate: who && live && !card && !isTouch() ? { number: String(who.number), name: who.last, detail: `${skater.role}  ${SIDES.names[0]}`, burst: skater.burst > 0 ? skater.burst / SKILL.burstTime : 1 - skater.burstWait / SKILL.burstWait, charge: skater.hasPuck ? this.sim.chargeLevel() : 0 } : null,
+      ...this.spots,
+      note: card || showing ? '' : this.hudLast.text,
+      banner: card || showing ? '' : banner,
+      hint: this.hint.visible && !card ? this.hint.text : '',
+      card,
+      panel: showing ? this.panelNow(m) : null,
+    };
+  }
+
+  /** The intermission or final panel, as the television graphics want it. */
+  private panelNow(m: MatchState): TvPanel {
+    const [home, away] = this.sim.score;
+    const go = isTouch() ? 'Shoot' : 'Space';
+    const how = m.shootout ? ' - shootout' : m.period > 3 ? ' - overtime' : '';
+    const [a, b] = m.stats;
+    const base = { names: [SIDES.names[0], SIDES.names[1]] as [string, string], score: [home, away] as [number, number], rows: [], scoring: [], foot: `Referee: ${m.referee.label}` };
+    if (m.phase === 'final' && this.finalPage === 'stars') {
+      const shown = starsShown(this.starTime);
+      return {
+        ...base,
+        title: `Three stars${how}`,
+        stars: (this.stars ?? []).map((star, i) => ({ title: `${['1st', '2nd', '3rd'][i]} star`, name: this.roster[star.index] ? fullLine(this.roster[star.index] as RosterPlayer) : '', line: `${star.goalie ? 'Goalie - ' : ''}${star.line}`, index: star.index, team: star.team, up: starUp(i, shown) })),
+        prompt: shown < 3 ? `${go}: next star` : `${go}: game summary`,
+      };
+    }
+    const over = m.phase === 'final';
+    return {
+      ...base,
+      title: over ? `Final${how}` : m.period >= 3 ? 'Tied after three' : `End of the ${periodText(m.period)} period`,
+      stars: null,
+      rows: [['Shots', a.shots, b.shots], ['Saves', a.saves, b.saves], ['Faceoffs', a.faceoffs, b.faceoffs], ['Takeaways', a.takeaways, b.takeaways], ['Penalty minutes', a.pim, b.pim], ['Power play goals', a.powerPlayGoals, b.powerPlayGoals]],
+      scoring: scoringLines(m, this.roster, 7),
+      prompt: over ? (this.season ? `${go}: back to the season` : `${go}: play again${isTouch() ? '' : '   Esc: menu'}`) : m.period >= 3 ? `${go}: sudden death` : `${go}: next period`,
+    };
   }
 
   /** Put a tag and its plate under a skater, kept on the ice picture; an empty tag hides both. */

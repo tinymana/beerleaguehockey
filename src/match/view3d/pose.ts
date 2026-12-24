@@ -1,35 +1,46 @@
 /**
  * How a skater, a goalie or the referee holds himself, worked out from what the simulation says he is doing.
- * Pure arithmetic, no three.js: a pose is a handful of points (pelvis, neck, hands, feet, stick) in the figure's own
- * space, and the elbows and knees follow from them. Units are rink pixels; +z is the way he faces, +y is up and +x is
- * his left. Temporary animation, code-drawn (Decision 108), until the creative director supplies something else.
+ * Pure arithmetic, no three.js: a pose is a set of points in the figure's own space, on a real player's proportions
+ * (four units to the foot). +z is the way he faces, +y is up and +x is his left.
  */
 export type V3 = [number, number, number];
 
+/** The lengths the figures were sculpted to (scripts/art/sculpt/pose_bind.py holds the same ones). */
 export const BODY = {
-  hipHalf: 2.3, thigh: 6.2, shin: 6.2, ankle: 1.9,
-  torso: 8.6, shoulderHalf: 4.7, shoulderDrop: 1.2, upperArm: 5, foreArm: 5.2,
-  stick: 15.5,
+  hipHalf: 1.45, thigh: 5.6, shin: 5.5, ankle: 1.9,
+  torso: 7.3, shoulderHalf: 2.75, shoulderDrop: 0.95, upperArm: 4, foreArm: 4.5,
+  stick: 16.5, blade: 4.1,
 } as const;
 
 /** The points a pose is made of. Left is index 0. */
 export interface Keys {
   pelvis: V3;
   neck: V3;
-  /** Where he looks, as a point. */
+  /** Turn of the shoulders about the spine, radians: positive brings the right shoulder forward. */
+  twist: number;
+  /** Which way he looks. */
   look: V3;
+  /** Ankles, and the way each skate points. */
   feet: [V3, V3];
+  toes: [V3, V3];
   hands: [V3, V3];
-  /** The two ends of the stick: the butt and the heel of the blade. */
-  butt: V3;
+  /** For each hand: up the shaft it holds, or wherever its thumb points. */
+  thumbs: [V3, V3];
+  /** Which way each knee breaks. */
+  poles: [V3, V3];
+  /** The heel of the blade, the way up the shaft from it, and the way the blade lies. */
   heel: V3;
+  shaft: V3;
+  blade: V3;
 }
 
 export interface Joints extends Keys {
+  up: V3;
   hips: [V3, V3];
   knees: [V3, V3];
   shoulders: [V3, V3];
   elbows: [V3, V3];
+  head: V3;
 }
 
 export interface SkaterLook {
@@ -62,6 +73,10 @@ export interface SkaterLook {
   hand: 1 | -1;
   /** How well he skates, 1 to 99: a learner stands stiff and upright with short choppy strides, a good one gets low and long. */
   feet: number;
+  /** Which way the puck is from where he faces, radians, left positive: he keeps his eyes on it. */
+  gaze: number;
+  /** Something of his own, 0 to 1, so no two stand quite alike. */
+  self: number;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -71,10 +86,15 @@ const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const length = (a: V3): number => Math.hypot(a[0], a[1], a[2]);
 const unit = (a: V3): V3 => mul(a, 1 / (length(a) || 1));
 const mix = (a: V3, b: V3, k: number): V3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 export const smooth = (v: number): number => {
   const t = clamp01(v);
   return t * t * (3 - 2 * t);
+};
+const around = (v: V3, axis: V3, a: number): V3 => {
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return add(add(mul(v, c), mul(cross(axis, v), s)), mul(axis, dot(axis, v) * (1 - c)));
 };
 
 /** The end of a limb kept within reach of its root. */
@@ -89,225 +109,374 @@ export function bend(a: V3, b: V3, l1: number, l2: number, pole: V3): V3 {
   const d = sub(b, a);
   const len = Math.max(0.001, Math.min(length(d), l1 + l2 - 0.001));
   const dir = unit(d);
-  const along = (l1 * l1 - l2 * l2 + len * len) / (2 * len);
+  const along = Math.max(-l1, Math.min(l1, (l1 * l1 - l2 * l2 + len * len) / (2 * len)));
   const out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   let side = sub(pole, mul(dir, dot(pole, dir)));
   if (length(side) < 0.001) side = [0, 0, 1];
   return add(add(a, mul(dir, along)), mul(unit(side), out));
 }
 
+const pair = <T>(f: (i: 0 | 1, s: 1 | -1) => T): [T, T] => [f(0, 1), f(1, -1)];
+
 /** Two poses mixed: `k` of the second. */
 export function blend(a: Keys, b: Keys, k: number): Keys {
+  const m = (x: V3, y: V3): V3 => mix(x, y, k);
+  const two = (x: [V3, V3], y: [V3, V3]): [V3, V3] => [m(x[0], y[0]), m(x[1], y[1])];
   return {
-    pelvis: mix(a.pelvis, b.pelvis, k), neck: mix(a.neck, b.neck, k), look: mix(a.look, b.look, k),
-    feet: [mix(a.feet[0], b.feet[0], k), mix(a.feet[1], b.feet[1], k)],
-    hands: [mix(a.hands[0], b.hands[0], k), mix(a.hands[1], b.hands[1], k)],
-    butt: mix(a.butt, b.butt, k), heel: mix(a.heel, b.heel, k),
+    pelvis: m(a.pelvis, b.pelvis), neck: m(a.neck, b.neck), twist: a.twist + (b.twist - a.twist) * k, look: m(unit(a.look), unit(b.look)),
+    feet: two(a.feet, b.feet), toes: two(a.toes, b.toes), hands: two(a.hands, b.hands), thumbs: two(a.thumbs, b.thumbs), poles: two(a.poles, b.poles),
+    heel: m(a.heel, b.heel), shaft: m(a.shaft, b.shaft), blade: m(a.blade, b.blade),
   };
 }
 
-/** Elbows, knees, hips and shoulders, and limbs that never stretch. */
+/** Everything the bones need: hips, shoulders, elbows and knees, with limbs that never stretch. */
 export function joints(k: Keys): Joints {
-  // The torso keeps its length whatever two poses were mixed.
-  const neck = add(k.pelvis, mul(unit(sub(k.neck, k.pelvis)), BODY.torso));
-  const up = unit(sub(neck, k.pelvis));
-  const hips: [V3, V3] = [add(k.pelvis, [BODY.hipHalf, 0, 0]), add(k.pelvis, [-BODY.hipHalf, 0, 0])];
+  const up = unit(sub(k.neck, k.pelvis));
+  const neck = add(k.pelvis, mul(up, BODY.torso));
+  const hips = pair((_, s): V3 => add(k.pelvis, [s * BODY.hipHalf, 0, 0]));
+  // The line of the shoulders: across, square to the spine, turned by the twist.
+  const across = around(unit(sub([1, 0, 0], mul(up, up[0]))), up, k.twist);
   const at = sub(neck, mul(up, BODY.shoulderDrop));
-  const shoulders: [V3, V3] = [add(at, [BODY.shoulderHalf, 0, 0]), add(at, [-BODY.shoulderHalf, 0, 0])];
-  const feet = k.feet.map((f, i) => reach(hips[i] as V3, f, BODY.thigh + BODY.shin - 0.05)) as [V3, V3];
-  const hands = k.hands.map((h, i) => reach(shoulders[i] as V3, h, BODY.upperArm + BODY.foreArm - 0.05)) as [V3, V3];
-  const knees = feet.map((f, i) => bend(hips[i] as V3, f, BODY.thigh, BODY.shin, [i === 0 ? 0.35 : -0.35, 0.2, 1])) as [V3, V3];
-  const elbows = hands.map((h, i) => bend(shoulders[i] as V3, h, BODY.upperArm, BODY.foreArm, [i === 0 ? 1 : -1, -0.6, -0.8])) as [V3, V3];
-  return { ...k, neck, feet, hands, hips, knees, shoulders, elbows };
+  const shoulders = pair((_, s): V3 => add(at, mul(across, s * BODY.shoulderHalf)));
+  const feet = pair((i): V3 => reach(hips[i], k.feet[i], BODY.thigh + BODY.shin - 0.05));
+  const hands = pair((i): V3 => reach(shoulders[i], k.hands[i], BODY.upperArm + BODY.foreArm - 0.05));
+  const knees = pair((i): V3 => bend(hips[i], feet[i], BODY.thigh, BODY.shin, k.poles[i]));
+  const elbows = pair((i, s): V3 => bend(shoulders[i], hands[i], BODY.upperArm, BODY.foreArm, add(mul(across, s), add(mul(up, -0.55), [0, 0, -0.75]))));
+  const look = unit(k.look);
+  const head: V3 = add(neck, [up[0] * 1.3 + look[0] * 0.35, 2.3 * Math.max(0.35, up[1]) + 0.4, up[2] * 1.5 + look[2] * 0.3]);
+  return { ...k, up, neck, hips, shoulders, feet, hands, knees, elbows, head };
 }
 
-/** Both gloves on the shaft: the top hand at the butt, the bottom one a third of the way down. */
-function grip(butt: V3, heel: V3, hand: 1 | -1, low = 0.4): [V3, V3] {
-  const top = mix(butt, heel, 0.05);
-  const bottom = mix(butt, heel, low);
+/** Gloves on the shaft. `top` and `low` are how far up from the heel each is. */
+function grip(heel: V3, shaft: V3, hand: 1 | -1, top: number, low: number): { hands: [V3, V3]; thumbs: [V3, V3] } {
+  const u = unit(shaft);
+  const [t, l] = [add(heel, mul(u, top)), add(heel, mul(u, low))];
   // The bottom hand is on the side the blade is on.
-  return hand === 1 ? [bottom, top] : [top, bottom];
+  return { hands: hand === 1 ? [l, t] : [t, l], thumbs: [u, u] };
 }
 
-const BLADE_Z = 8;
+/** One leg through a stride: `u` 0 to 1. It rides under him, pushes out and back to full stretch, lifts, and comes home low. */
+function leg(u: number, side: 1 | -1, long: number, wide: number): { foot: V3; toe: V3 } {
+  const t = u - Math.floor(u);
+  const under: V3 = [side * (0.75 + 1.1 * (1 - long)), BODY.ankle, 1.9];
+  const load: V3 = [side * (1.25 + 0.7 * (1 - long)), BODY.ankle, 0.2];
+  const out: V3 = [side * (1.6 + wide * 5.4), BODY.ankle + 0.05, -1.2 - long * 5.2];
+  const lift: V3 = [side * (1.3 + wide * 3.2), BODY.ankle + 0.7 + long * 1.1, -2.6 - long * 4.6];
+  const home: V3 = [side * 0.9, BODY.ankle + 0.35, -0.6];
+  const keys: [number, V3, number][] = [[0, under, 0.05], [0.34, load, 0.2], [0.6, out, 0.85], [0.7, lift, 0.8], [0.88, home, 0.25], [1, under, 0.05]];
+  for (let i = 1; i < keys.length; i++) {
+    const [t0, a, ta] = keys[i - 1] as [number, V3, number];
+    const [t1, b, tb] = keys[i] as [number, V3, number];
+    if (t <= t1) {
+      const k = smooth((t - t0) / (t1 - t0));
+      const turn = (ta + (tb - ta) * k) * side * long;
+      return { foot: mix(a, b, k), toe: [Math.sin(turn), t > 0.62 && t < 0.86 ? -0.35 * long : 0, Math.cos(turn)] };
+    }
+  }
+  return { foot: under, toe: [0, 0, 1] };
+}
+
+const KNEES: [V3, V3] = [[0.28, 0.15, 1], [-0.28, 0.15, 1]];
 
 export function skaterKeys(s: SkaterLook): Keys {
-  const good = clamp01((s.feet - 8) / 42);
-  const speed = Math.min(1.15, s.speed);
-  // A learner takes short quick steps; a good skater long ones.
-  const phase = s.stride / (5 + 5 * good);
-  const going = s.pushing && !s.braking ? smooth(speed * 2.2 + 0.25) : 0;
-  const push = going * (0.45 + 0.55 * good) * (s.bursting ? 1.25 : 1);
+  const good = clamp01((s.feet - 6) / 44);
+  const speed = Math.min(1.2, s.speed);
   const h = s.hand;
-  const idle = Math.sin(s.time * 1.7 + s.hand) * 0.15;
-  const low = (0.7 + good * 2.1) * Math.min(1, 0.35 + speed) + (s.bursting ? 0.8 : 0);
-  const forward = 1.2 + good * 2.4 * speed + 1.6 * going;
-  const sway = Math.sin(phase) * push * 1.1;
-  const pelvis: V3 = [sway * 0.7 + s.lean * 1.6, 12.6 - low + idle * 0.4, -0.8 - forward * 0.2];
-  const neck: V3 = [pelvis[0] - sway * 0.5 + s.lean * 2.4, pelvis[1] + 8, pelvis[2] + forward];
+  // A learner takes short quick steps; a good skater long ones.
+  const cycle = s.stride / (46 + 40 * good);
+  const going = s.pushing && !s.braking && s.charge < 0.2 ? smooth(speed * 2.4 + 0.2) : 0;
+  const long = going * (0.38 + 0.62 * good) * (s.bursting ? 1.12 : 1);
+  const breath = Math.sin(s.time * 1.9 + s.self * 6) * 0.08;
+  const crouch = (0.8 + good * 1.7) * clamp01(0.45 + speed * 0.8) + (s.bursting ? 0.5 : 0) + s.self * 0.5;
+  const phase = cycle * Math.PI * 2;
 
-  const foot = (side: 1 | -1): V3 => {
-    // Each leg in turn: push out and back, then come through off the ice.
-    const p = Math.sin(phase + (side === 1 ? 0 : Math.PI));
-    const c = Math.cos(phase + (side === 1 ? 0 : Math.PI));
-    const out = Math.max(0, p) * push;
-    const through = Math.max(0, -c) * Math.max(0, p) * push;
-    return [side * (2.3 + out * 4.2 + (1 - good) * 0.8) + s.lean * -1.8, BODY.ankle + through * 2.6, 0.6 - out * 6 + (1 - Math.max(0, p)) * push * 1.4];
-  };
-  const feet: [V3, V3] = [foot(1), foot(-1)];
+  // ---- legs and hips
+  const [a, b] = [leg(cycle, 1, long, long), leg(cycle + 0.5, -1, long, long)];
+  // Coasting: one skate a little ahead of the other, weight over both.
+  const ahead = (s.self > 0.5 ? 1 : -1) * 0.9;
+  const width = 1.9 + 0.5 * (1 - good) + 0.5 * s.self;
+  const glide: [V3, V3] = [[width, BODY.ankle, 0.3 + ahead], [-width, BODY.ankle, 0.3 - ahead]];
+  const feet: [V3, V3] = [mix(glide[0], a.foot, going), mix(glide[1], b.foot, going)];
+  const toes: [V3, V3] = [mix([0.18, 0, 1], a.toe, going), mix([-0.18, 0, 1], b.toe, going)];
+  const sway = -Math.sin(phase + 0.5) * long;
+  let bow = 0.42 + good * 0.24 * speed + 0.12 * going + (s.bursting ? 0.1 : 0) + s.self * 0.06;
+  const pelvis: V3 = [sway * 1.0, 11.9 - crouch + breath, -1.5 - 0.9 * bow];
+  let twist = Math.sin(phase) * 0.2 * long;
+  let roll = sway * 0.05;
+
   if (s.braking) {
-    // Hockey stop: skates across, weight back.
-    feet[0] = [4.4, BODY.ankle, 2.6];
-    feet[1] = [-2.8, BODY.ankle, 3.4];
-    pelvis[2] = -3;
-    neck[2] = -1.2;
+    // Hockey stop: both skates across the way he is going, knees deep, weight behind the edges.
+    feet[0] = [2.4, BODY.ankle, 2.0];
+    feet[1] = [-2.6, BODY.ankle, 3.1];
+    toes[0] = [-h * 0.95, 0, 0.35];
+    toes[1] = [-h * 0.95, 0, 0.35];
+    pelvis[1] = 9.3;
+    pelvis[2] = -2.2;
+    bow = 0.62;
   }
 
-  // The stick. Two hands and the blade on the ice in front, moving the puck side to side when he has it.
-  const dangle = s.hasPuck ? Math.sin(s.time * 8) * 1.1 * Math.min(1, speed + 0.4) : 0;
-  let heel: V3 = [h * 2.6 + dangle, 0.5, BLADE_Z];
-  let butt: V3 = [-h * 1.6, 13.5 - low * 0.8, 3.2 + forward * 0.5];
-  let lowGrip = 0.42;
-  if (!s.hasPuck && going > 0.4 && s.charge === 0) {
-    // Skating without it: the stick comes up a little and pumps with the arms.
-    const pump = Math.sin(phase) * 2.6 * push;
-    heel = [h * 3.6 + pump, 1.4, 8.4];
-    butt = [-h * 2.6 + pump, butt[1] + 0.4, 3.8];
+  // ---- stick
+  const sent = Math.min(s.sinceShot, s.sincePass);
+  const loaded = s.charge > 0 || sent < 0.5 || s.checking;
+  // Moving the puck from side to side when he has it.
+  const dangle = s.hasPuck ? Math.sin(s.time * 7.5) * 1.5 * clamp01(speed + 0.35) : 0;
+  let heel: V3 = [h * 0.2 + dangle, 0.45, 10];
+  let shaft: V3 = [-h * 4.7 - dangle * 0.4, 11.6 - crouch * 0.5, -8.6];
+  let blade: V3 = [h * 0.46, 0, 0.89];
+  let top = 15.6;
+  let low = 9.6;
+  if (!s.hasPuck && !loaded) {
+    heel = [h * 1.6 + Math.sin(phase) * 0.8 * long, 0.5 + 0.5 * going, 10.2 - 0.6 * going];
+    shaft = [-h * 5.0, 11.2 - crouch * 0.5, -8.4];
+  }
+  let free: V3 | null = null;
+  if (!s.hasPuck && !loaded && going > 0.55 && speed > 0.55 && good > 0.25) {
+    // Flat out without the puck: top hand only, the other arm driving.
+    const k = smooth((speed - 0.55) / 0.2);
+    const drive = Math.sin(phase + (h === 1 ? 0 : Math.PI));
+    free = [h * (4.6 + 0.5 * drive), 10.6 + 1.6 * Math.max(0, drive), 1.6 + 5.2 * drive];
+    heel = mix(heel, [-h * 1.2 - h * drive * 1.6, 0.9, 12.4], k);
+    shaft = mix(shaft, [-h * 2.2, 9.6, -12.4], k);
+    twist += drive * h * -0.12 * k;
   }
   if (s.checking) {
-    // Arms out in front to lean on somebody.
-    heel = [h * 6.5, 11, 6.5];
-    butt = [-h * 6.5, 12, 6.5];
-    lowGrip = 0.75;
-    neck[2] += 1.8;
+    // Hands up, shoulder down, driving through somebody.
+    heel = [h * 7.4, 9.2, 5.6];
+    shaft = [-h * 13, 4.2, 0.6];
+    blade = [h * 0.5, 0, 0.87];
+    top = 13.4;
+    low = 6.6;
+    bow += 0.22;
+    pelvis[1] -= 0.6;
+    twist -= h * 0.25;
   }
   if (s.charge > 0) {
-    // Winding up: a little for a wrist shot, over the shoulder for a slap shot.
-    const c = smooth(s.charge * 1.25);
-    heel = [h * (2.6 + 5 * c), 0.5 + 15 * c * c, BLADE_Z - 14 * c];
-    butt = [-h * 1.4 + h * 1.2 * c, 12.5 + c, 4 + c];
-    neck[0] += h * 1.2 * c;
+    // A wrist shot is pulled back along the ice; a slap shot goes up behind him, shoulders turned.
+    const c = smooth(s.charge * 1.15);
+    const wrist: V3 = [h * 5.2, 0.45, 5.2];
+    const slap: V3 = [h * 8.6, 14.5, -6.6];
+    const k = smooth((s.charge - 0.22) / 0.5);
+    heel = mix(heel, mix(wrist, slap, k), c);
+    shaft = mix(shaft, mix([-h * 7.4, 11.4, -2.2], [-h * 9.4, 2.2, 12.6], k), c);
+    blade = mix(blade, mix([h * 0.75, 0, 0.66], [h * 0.5, 0.75, -0.45], k), c);
+    twist += h * (0.25 + 0.55 * k) * c;
+    low = 9.6 - 1.6 * k;
+    pelvis[0] += h * 0.6 * c;
+    bow += 0.06 * c;
   }
-  const sent = Math.min(s.sinceShot, s.sincePass);
-  if (sent < 0.4) {
-    // Follow through, up and across.
-    const k = smooth(sent / 0.1) * (1 - smooth((sent - 0.2) / 0.2));
-    const height = s.sinceShot < s.sincePass ? 11 : 4;
-    heel = mix(heel, [-h * 4.5, height, 11], k);
-    butt = mix(butt, [-h * 0.6, 11.5, 4.5], k);
-    neck[2] += k * 1.4;
+  if (sent < 0.5) {
+    // Through the puck and up after it.
+    const hard = s.sinceShot <= s.sincePass;
+    const go = smooth(sent / 0.09);
+    const back = smooth((sent - 0.24) / 0.26);
+    const at: V3 = hard ? [-h * 5.4, 9.8, 13.2] : [-h * 1.4, 1.6, 13.2];
+    const dir: V3 = hard ? [-h * 0.6, 3.4, -14] : [-h * 4.4, 9.6, -11];
+    const k = go * (1 - back);
+    heel = mix(heel, at, k);
+    shaft = mix(shaft, dir, k);
+    blade = mix(blade, hard ? [-h * 0.55, 0.45, 0.7] : [-h * 0.2, 0, 1], k);
+    twist += -h * (hard ? 0.55 : 0.25) * k;
+    bow += 0.08 * k;
+    if (hard && k > 0) {
+      // Weight goes onto the front skate; the back one comes off the ice.
+      const f = h === 1 ? 0 : 1;
+      feet[f] = mix(feet[f], [h * 2.6, BODY.ankle + 1.6, -4.4], k * 0.8);
+    }
   }
-  let keys: Keys = { pelvis, neck, look: [neck[0] + s.lean * 2, neck[1] - 1.5, neck[2] + 20], feet, hands: grip(butt, heel, h, lowGrip), butt, heel };
 
-  if (s.wobble > 0) {
-    // Arms out, hips going the other way: he saves it.
-    const k = Math.min(1, s.wobble * 4);
-    const w = Math.sin(s.time * 26);
-    const flail: Keys = {
-      pelvis: [w * 1.4, 11.4, -1.6], neck: [-w * 2.4, 19, 0.4], look: [0, 6, 14],
-      feet: [[4.6 + w, BODY.ankle, 1.5 - w * 2], [-4.6 + w, BODY.ankle, 1.5 + w * 2]],
-      hands: [[9, 17 + w * 3.5, 2], [-9, 17 - w * 3.5, 2]],
-      butt: [-h * 9, 17 + w * h * 3.5, 2], heel: [-h * 9 + h * 11, 11, 11],
-    };
-    keys = blend(keys, flail, k);
+  const neckOf = (p: V3, angle: number, side: number): V3 => [p[0] + BODY.torso * Math.sin(side), p[1] + BODY.torso * Math.cos(angle), p[2] + BODY.torso * Math.sin(angle)];
+  let neck = neckOf(pelvis, bow, roll);
+  const held = grip(heel, shaft, h, top, low);
+  if (free) {
+    // The bottom hand is off the stick.
+    const i = h === 1 ? 0 : 1;
+    const k = smooth((speed - 0.55) / 0.2);
+    held.hands[i] = mix(held.hands[i], free, k);
+    held.thumbs[i] = mix(held.thumbs[i], [-h * 0.2, 0.9, 0.3], k);
   }
+  const eyes = Math.max(-1.15, Math.min(1.15, s.gaze));
+  let keys: Keys = {
+    pelvis, neck, twist, look: [Math.sin(eyes), -0.22, Math.cos(eyes)],
+    feet, toes, hands: held.hands, thumbs: held.thumbs, poles: KNEES, heel, shaft, blade,
+  };
+
+  if (s.wobble > 0 && s.down <= 0) {
+    // Arms out, hips the other way, one skate off the ice: he saves it.
+    const k = Math.min(1, s.wobble * 5) * 0.9;
+    const w = Math.sin(s.time * 21);
+    const p: V3 = [w * 1.3, 10.4, -2.2];
+    const n = neckOf(p, 0.18 + 0.25 * w, -w * 0.35);
+    const hold = grip([-h * 3.4, 6.5 + w * 2, 11], [-h * 3.2, 7.5, -11.6], h, 15.4, 15.4);
+    const arms: [V3, V3] = [[8.2, 14.5 + w * 3, 1.6], [-8.2, 14.5 - w * 3, 1.6]];
+    arms[h === 1 ? 1 : 0] = hold.hands[h === 1 ? 1 : 0];
+    keys = blend(keys, {
+      ...keys, pelvis: p, neck: n, twist: w * 0.35,
+      feet: [[3.4 + w, BODY.ankle + Math.max(0, w) * 1.8, 1.2 - w * 2], [-3.4 + w, BODY.ankle + Math.max(0, -w) * 1.8, 1.2 + w * 2]],
+      hands: arms, thumbs: [[0, 0.8, 0.6], [0, 0.8, 0.6]], heel: [-h * 3.4, 6.5 + w * 2, 11], shaft: [-h * 3.2, 7.5, -11.6], blade: [0, 0, 1],
+    }, k);
+  }
+
   if (s.celebrating) {
-    const hop = Math.abs(Math.sin(s.time * 7)) * 1.6;
-    const up: Keys = {
-      pelvis: [0, 12.4 + hop, 0], neck: [0, 21 + hop, -0.6], look: [0, 27, 12],
-      feet: [[2.8, BODY.ankle + hop, 0.5], [-2.8, BODY.ankle + hop, -0.5]],
-      hands: [[7.5, 27 + hop, 1.5], [-7.5, 27 + hop, 1.5]],
-      butt: [-h * 7.5, 26 + hop, 1.5], heel: [-h * 11, 39 + hop, -3],
+    const pump = Math.sin(s.time * 6 + s.self * 5);
+    const p: V3 = [0, 11.2 + Math.max(0, pump) * 0.35, -1.2];
+    neck = neckOf(p, 0.14, 0);
+    const both = s.self > 0.45;
+    const lift = 22.6 + pump * 0.9;
+    const stickHand = h === 1 ? 1 : 0;
+    const hands: [V3, V3] = [[6.6, 21.8 + pump * 0.8, 2.6], [-6.6, 21.8 + pump * 0.8, 2.6]];
+    hands[stickHand] = [-h * 6.2, lift, 2.4];
+    if (!both) hands[1 - stickHand] = [h * 4.2, 14.6 + pump * 1.4, 5.6];
+    const lean: V3 = [h * 3 + pump, -12.5, -4];
+    keys = {
+      pelvis: p, neck, twist: pump * 0.08, look: [Math.sin(eyes) * 0.5, 0.25, 1],
+      feet: [[1.9, BODY.ankle, 0.8], [-1.9, BODY.ankle, -0.8]], toes: [[0.2, 0, 1], [-0.2, 0, 1]],
+      hands, thumbs: [[0, 0.3, 1], [0, 0.3, 1]], poles: KNEES,
+      heel: add(hands[stickHand], mul(unit(lean), -14.8)), shaft: lean, blade: [h * -0.6, 0.6, -0.5],
     };
-    keys = blend(keys, up, 1);
   }
+
   if (s.seated) {
-    const sit: Keys = {
-      pelvis: [0, 6.5, -1], neck: [0, 14.8, 0.8], look: [0, 12, 20],
-      feet: [[2.8, BODY.ankle, 6], [-2.8, BODY.ankle, 6]],
-      hands: [[2.6, 9.4, 5.4], [-2.6, 9.4, 5.4]],
-      butt: [h * 2.6, 13, 5.4], heel: [h * 3.4, 0.6, 8],
+    const p: V3 = [0, 7.2, -1.2];
+    const slump = 0.34 + 0.12 * s.self + breath * 0.3;
+    const hold = grip([h * 1.6, 0.5, 6.2], [0.1, 14, 0.6], h, 9.6, 8.0);
+    return {
+      pelvis: p, neck: neckOf(p, slump, 0), twist: 0, look: [Math.sin(eyes), -0.15, Math.cos(eyes)],
+      feet: [[2.3, BODY.ankle, 4.6], [-2.3, BODY.ankle, 5.2]], toes: [[0.2, 0, 1], [-0.2, 0, 1]],
+      hands: hold.hands, thumbs: hold.thumbs, poles: [[0.4, 1, 0.6], [-0.4, 1, 0.6]], heel: [h * 1.6, 0.5, 6.2], shaft: [0.1, 14, 0.6], blade: [h * 0.4, 0, 0.9],
     };
-    return sit;
   }
+
   if (s.down > 0) {
     const t = 1 - s.down / Math.max(0.1, s.fell);
-    const flat = smooth(t / 0.16) * (1 - smooth((t - 0.74) / 0.26));
-    const kick = Math.sin(s.time * 9) * 0.5 * (1 - t);
-    const lying: Keys = s.hit
-      ? {
-          // Put on his front, sliding.
-          pelvis: [0, 3, -2.5], neck: [0, 3.6, 6], look: [0, 6, 24],
-          feet: [[3.6, 3.4 + kick, -13.5], [-3.6, 3.2 - kick, -13.5]],
-          hands: [[8, 2.2, 12], [-8, 2.2, 12]], butt: [-h * 8, 2, 12], heel: [h * 5, 1, 17],
-        }
-      : {
-          // Feet gone from under him: on his backside, legs in the air.
-          pelvis: [0, 2.8, -3], neck: [0, 9.4, -8.6], look: [0, 12, 10],
-          feet: [[4.4, 5.6 + kick * 3, 7.6], [-4.4, 4.6 - kick * 3, 7.6]],
-          hands: [[8.4, 2.4, -9.5], [-8.6, 9 + kick * 4, -4]], butt: [-h * 8.6, 8, -4], heel: [-h * 13, 1.5, 7],
-        };
+    const flat = smooth(t / 0.17) * (1 - smooth((t - 0.72) / 0.28));
+    const flail = Math.sin(s.time * 8 + s.self * 4) * (1 - t);
+    let lying: Keys;
+    if (s.hit) {
+      // Put down on his front, sliding, arms ahead of him.
+      const p: V3 = [0, 2.7, -3.4];
+      lying = {
+        pelvis: p, neck: [0.4, 3.9, p[2] + 7.2], twist: 0.22, look: [0.25, 0.15, 1],
+        feet: [[2.5, 2.6 + flail * 0.8, -13.9], [-2.7, 3.4 - flail, -13.4]], toes: [[0.5, -0.8, -0.4], [-0.5, -0.8, -0.4]],
+        hands: [[5.6, 1.5, 9.4], [-5.4, 1.6, 10.6]], thumbs: [[0.6, 0.2, 0.7], [-0.6, 0.2, 0.7]], poles: [[0.4, -1, 0], [-0.4, -1, 0]],
+        heel: [h * 9, 0.45, 19], shaft: [-h * 12, 1.4, -11], blade: [h * 0.7, 0, 0.7],
+      };
+    } else {
+      // Feet gone from under him: on his backside, one leg up, a hand back to catch himself.
+      const p: V3 = [0, 2.4, -3.6];
+      lying = {
+        pelvis: p, neck: neckOf(p, -0.72, 0.12), twist: 0.2, look: [0.1, 0.12, 1],
+        feet: [[2.9, 5.6 + flail * 1.4, 6.0], [-3.3, 2.6 - flail * 0.4, 6.4]], toes: [[0.35, 0.9, 0.35], [-0.35, 0.8, 0.45]],
+        hands: [[6.2, 1.5, -9.4], [-6.0, 9.0 + flail * 2, -4.4]], thumbs: [[0.2, 0.2, 1], [0, 1, 0.3]], poles: [[0.35, 1, 0.3], [-0.35, 1, 0.3]],
+        heel: [-h * 11, 3.4, 5], shaft: [h * 5, 6, -14], blade: [0, 0.2, 1],
+      };
+      if (h === 1) lying.hands = [lying.hands[0], [-6.4, 9.2 + flail * 2, -7.4]];
+      else {
+        // The stick is in his left hand: swap which arm catches him.
+        lying.hands = [[6.4, 9.2 + flail * 2, -7.4], [-6.2, 1.5, -9.4]];
+        lying.thumbs = [[0, 1, 0.3], [-0.2, 0.2, 1]];
+      }
+      lying.heel = add(lying.hands[h === 1 ? 1 : 0], [-h * 5.4, -6.6, 12.4]);
+      lying.shaft = [h * 5.4, 6.6, -12.4];
+    }
     keys = blend(keys, lying, flat);
   }
-  return keys;
+  return leaning(keys, s.down > 0 || s.celebrating ? 0 : s.lean * 0.42);
 }
 
-export type GoalieLook = { time: number; pose: 'ready' | 'shuffle' | 'glove' | 'blocker' | 'pad' | 'cover'; /** 0 to 1 into the save. */ k: number; slide: number; /** 1 if the catching glove is on his left. */ glove: 1 | -1; /** Which side the puck went: 1 his left. */ side: 1 | -1 };
+/** The whole man tipped into a turn about his edges, with both skates still on the ice. */
+function leaning(k: Keys, angle: number): Keys {
+  if (Math.abs(angle) < 0.002) return k;
+  const t = (p: V3): V3 => around(p, [0, 0, -1], angle);
+  const foot = (p: V3): V3 => {
+    const q = t(p);
+    return [q[0], Math.max(BODY.ankle - 0.1, q[1]), q[2]];
+  };
+  const heel = t(k.heel);
+  return {
+    ...k, pelvis: t(k.pelvis), neck: t(k.neck), feet: [foot(k.feet[0]), foot(k.feet[1])], hands: [t(k.hands[0]), t(k.hands[1])], thumbs: [t(k.thumbs[0]), t(k.thumbs[1])],
+    heel: [heel[0], Math.max(0.45, heel[1]), heel[2]], shaft: t(k.shaft), look: [k.look[0], k.look[1], k.look[2]],
+  };
+}
 
+export type GoalieLook = { time: number; pose: 'ready' | 'shuffle' | 'glove' | 'blocker' | 'pad' | 'cover'; /** 0 to 1 into the save. */ k: number; slide: number; /** Which side the puck went: 1 his left. */ side: 1 | -1; gaze: number };
+
+/** He catches with his left hand and holds the stick in his right. */
 export function goalieKeys(g: GoalieLook): Keys {
-  const bob = Math.sin(g.time * 3) * 0.25;
-  const f = g.glove;
-  const step = g.pose === 'shuffle' ? Math.sin(g.time * 14) * 1.2 : 0;
+  const bob = Math.sin(g.time * 2.6) * 0.15;
+  const step = g.pose === 'shuffle' ? Math.sin(g.time * 13) : 0;
+  const at = (p: V3, bow: number, side = 0): V3 => [p[0] + BODY.torso * Math.sin(side), p[1] + BODY.torso * Math.cos(bow), p[2] + BODY.torso * Math.sin(bow)];
+  const eyes = Math.max(-0.9, Math.min(0.9, g.gaze));
+  const look: V3 = [Math.sin(eyes), -0.18, Math.cos(eyes)];
+  const p0: V3 = [step * 0.3, 9.5 + bob, -2.6];
+  // The catching glove: palm to the shooter. The blocker: board to the shooter, stick straight down in front.
   const ready: Keys = {
-    pelvis: [0, 9.8 + bob, -2], neck: [0, 17.4 + bob, 1.6], look: [0, 10, 20],
-    feet: [[4.8 + step, BODY.ankle, 0.5], [-4.8 + step, BODY.ankle, 0.5]],
-    hands: [[f === 1 ? 8.6 : 7.4, 10.5 + bob, 5.4], [f === 1 ? -7.4 : -8.6, 10.5 + bob, 5.4]],
-    butt: [-f * 7.6, 14.5, 4.6], heel: [-f * 1.2, 0.6, 8.2],
+    pelvis: p0, neck: at(p0, 0.62), twist: 0, look,
+    feet: [[3.7 + step * 0.5, BODY.ankle, -0.4], [-3.7 + step * 0.5, BODY.ankle, -0.4]], toes: [[0.25, 0, 1], [-0.25, 0, 1]],
+    hands: [[5.9, 10.4 + bob, 4.4], [-5.4, 9.2 + bob, 4.6]], thumbs: [[0.35, 0.9, -0.1], [-0.12, 1, -0.28]], poles: [[-0.12, 0.1, 1], [0.12, 0.1, 1]],
+    heel: [-1.9, 0.45, 7.6], shaft: [-4.4, 13.5, -4.2], blade: [0.97, 0, 0.2],
   };
   if (g.pose === 'ready' || g.pose === 'shuffle') return ready;
   const k = smooth(g.k);
   const s = g.side;
+  const p1: V3 = [s * 0.4, 6.4, -2.2];
+  // The butterfly: knees down and together, pads out flat along the ice.
   const down: Keys = {
-    pelvis: [0, 5.6, -1.6], neck: [0, 13.4, 1.6], look: [s * 6, 5, 18],
-    feet: [[10.6, 1.6, -1], [-10.6, 1.6, -1]],
-    hands: [[f === 1 ? 8.6 : 7, 6.5, 5], [f === 1 ? -7 : -8.6, 6.5, 5]],
-    butt: [-f * 7, 10.5, 4.6], heel: [-f * 1, 0.6, 8.2],
+    ...ready, pelvis: p1, neck: at(p1, 0.42), look: [s * 0.35, -0.35, 1],
+    feet: [[7.6, 1.95, -2.2], [-7.6, 1.95, -2.2]], toes: [[0.95, 0, 0.2], [-0.95, 0, 0.2]], poles: [[-0.7, -0.75, 0.9], [0.7, -0.75, 0.9]],
+    hands: [[6.4, 6.6, 4.6], [-5.6, 6.0, 4.8]], heel: [-0.6, 0.45, 6.6], shaft: [-5.6, 11.5, -3], blade: [0.98, 0, 0.15],
   };
   if (g.pose === 'pad') return blend(ready, down, k);
   if (g.pose === 'cover') {
-    const on: Keys = { ...down, pelvis: [0, 4.4, -2.4], neck: [0, 6.8, 5.6], look: [0, 1, 14], hands: [[3.4, 1.4, 11.4], [-3.4, 1.4, 11.4]], butt: [-f * 4, 3, 11], heel: [-f * 13, 0.8, 9] };
-    return blend(ready, on, k);
+    const p: V3 = [0, 5.4, -3.2];
+    return blend(ready, {
+      ...down, pelvis: p, neck: at(p, 1.12), look: [0, -0.6, 1],
+      hands: [[1.6, 1.4, 8.6], [-3.6, 2.6, 6.2]], thumbs: [[1, 0.1, 0.2], [-0.4, 0.6, -0.6]], heel: [3.4, 0.45, 8.4], shaft: [-11, 5, -3.5], blade: [0.98, 0, 0.1],
+    }, k);
   }
-  const reachSide = g.pose === 'glove' ? f : -f;
+  const r = g.pose === 'glove' ? 1 : -1;
+  const p2: V3 = [r * 1.5, 8.4, -2.3];
   const save: Keys = {
-    ...ready,
-    pelvis: [reachSide * 2.4, 9.2, -2], neck: [reachSide * 3.4, 17, 1.4], look: [reachSide * 10, 15, 12],
-    feet: [[reachSide === 1 ? 8.4 : 4, BODY.ankle, 0], [reachSide === 1 ? -4 : -8.4, BODY.ankle, 0]],
+    ...ready, pelvis: p2, neck: at(p2, 0.36, r * 0.18), twist: r * -0.15, look: [r * 0.7, 0.05, 0.8],
+    feet: [[r === 1 ? 5.4 : 3.2, BODY.ankle, -0.4], [r === 1 ? -3.2 : -5.4, BODY.ankle, -0.4]],
   };
-  const hand: V3 = [reachSide * 12.6, 16.5, 5];
-  save.hands = reachSide === 1 ? [hand, ready.hands[1]] : [ready.hands[0], hand];
-  if (g.pose === 'blocker') [save.butt, save.heel] = [[reachSide * 12, 20, 5], [reachSide * 15, 5.5, 8]];
+  if (r === 1) save.hands = [[9.4, 14.6, 3.4], ready.hands[1]];
+  else {
+    save.hands = [ready.hands[0], [-8.6, 13.2, 3.6]];
+    save.thumbs = [ready.thumbs[0], [0.35, 0.9, -0.2]];
+    save.heel = [-13, 1.2, 6.6];
+    save.shaft = [4.6, 13.6, -3.4];
+  }
   return blend(ready, save, k);
 }
 
-export type RefLook = { time: number; speed: number; stride: number; signal: 'goal' | 'penalty' | 'washout' | null; dropping: boolean };
+export type RefLook = { time: number; speed: number; stride: number; signal: 'goal' | 'penalty' | 'washout' | null; dropping: boolean; gaze: number };
 
 export function refereeKeys(r: RefLook): Keys {
-  const phase = r.stride / 9;
-  const push = Math.min(1, r.speed * 1.6) * 0.7;
-  const foot = (side: 1 | -1): V3 => {
-    const p = Math.max(0, Math.sin(phase + (side === 1 ? 0 : Math.PI))) * push;
-    return [side * (2.2 + p * 3.4), BODY.ankle, 0.4 - p * 4.6];
-  };
-  const pelvis: V3 = [0, 12.2 - push, -0.6];
-  const neck: V3 = [0, 20.4 - push, 0.6 + push * 2];
-  const swing = Math.sin(phase) * push * 3;
-  let hands: [V3, V3] = [[5.4, 11.6, 2 + swing], [-5.4, 11.6, 2 - swing]];
-  if (r.signal === 'penalty') hands = [[5.2, 11.6, 1.5], [-5.4, 29.4, 0.6]];
-  else if (r.signal === 'goal') hands = [[5.2, 11.6, 1.5], [-5, 17, 10.2]];
+  const cycle = r.stride / 64;
+  const going = smooth(r.speed * 2.2);
+  const long = going * 0.72;
+  const [a, b] = [leg(cycle, 1, long, long), leg(cycle + 0.5, -1, long, long)];
+  const phase = cycle * Math.PI * 2;
+  const p: V3 = [-Math.sin(phase + 0.5) * long * 0.7, 12.1 - going * 1.3 + Math.sin(r.time * 1.8) * 0.06, -0.9 - going * 0.6];
+  let bow = 0.1 + going * 0.34;
+  const swing = Math.sin(phase) * long;
+  let hands: [V3, V3] = [[3.5, 11.6, 1.4 + swing * 4], [-3.5, 11.6, 1.4 - swing * 4]];
+  let thumbs: [V3, V3] = [[0, 0.4, 0.9], [0, 0.4, 0.9]];
+  if (going < 0.3) hands = [[2.9, 12.2, 2.2], [-2.9, 12.2, 2.2]];
+  if (r.signal === 'penalty') hands = [[3.2, 11.8, 1.6], [-3.6, 27.2, 0.8]];
+  else if (r.signal === 'goal') hands = [[3.2, 11.8, 1.6], [-3.4, 15.4, 9.0]];
   else if (r.signal === 'washout') {
-    const w = Math.sin(r.time * 10) * 2;
-    hands = [[11 - Math.abs(w), 17, 4 + w], [-11 + Math.abs(w), 17, 4 + w]];
-  } else if (r.dropping) hands = [[4, 11, 5], [-1, 8.4, 9]];
-  return { pelvis, neck, look: [0, 16, 20], feet: [foot(1), foot(-1)], hands, butt: [0, -50, 0], heel: [0, -60, 0] };
+    const w = Math.abs(Math.sin(r.time * 7)) * 3.2;
+    hands = [[10.4 - w, 16.2, 3 + w], [-10.4 + w, 16.2, 3 + w]];
+    thumbs = [[0, 0.1, 1], [0, 0.1, 1]];
+  } else if (r.dropping) {
+    bow = 0.62;
+    hands = [[2.6, 9.6, 3.6], [-0.6, 7.4, 8.4]];
+  }
+  const eyes = Math.max(-1.1, Math.min(1.1, r.gaze));
+  return {
+    pelvis: p, neck: [p[0], p[1] + BODY.torso * Math.cos(bow), p[2] + BODY.torso * Math.sin(bow)], twist: swing * 0.14, look: [Math.sin(eyes), r.dropping ? -0.7 : -0.15, Math.cos(eyes)],
+    feet: [mix([1.7, BODY.ankle, 0.5], a.foot, going), mix([-1.7, BODY.ankle, -0.2], b.foot, going)], toes: [mix([0.25, 0, 1], a.toe, going), mix([-0.25, 0, 1], b.toe, going)],
+    hands, thumbs, poles: KNEES, heel: [0, -60, 0], shaft: [0, 1, 0], blade: [0, 0, 1],
+  };
 }

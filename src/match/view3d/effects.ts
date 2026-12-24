@@ -1,7 +1,7 @@
 /** Snow, chips and skate cuts for the 2.5D view. Decoration only: nothing here is read by the game. */
 import * as THREE from 'three';
 
-const MAX = 420;
+const MAX = 1400;
 const CUTS = 7000;
 
 export class Effects {
@@ -10,6 +10,7 @@ export class Effects {
   private readonly speed = new Float32Array(MAX * 3);
   private readonly life = new Float32Array(MAX);
   private readonly tint = new Float32Array(MAX * 3);
+  private readonly grain: THREE.Texture;
   private next = 0;
   private readonly points: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private readonly cuts: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -24,13 +25,26 @@ export class Effects {
     this.at.fill(-999);
     g.setAttribute('position', new THREE.BufferAttribute(this.at, 3));
     g.setAttribute('color', new THREE.BufferAttribute(this.tint, 3));
-    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size, vertexColors: true, sizeAttenuation: false }));
+    // Soft grains, not squares.
+    const c0 = document.createElement('canvas');
+    c0.width = c0.height = 32;
+    const d = c0.getContext('2d');
+    if (d) {
+      const soft = d.createRadialGradient(16, 16, 0, 16, 16, 16);
+      soft.addColorStop(0, 'rgba(255,255,255,1)');
+      soft.addColorStop(0.4, 'rgba(255,255,255,0.55)');
+      soft.addColorStop(1, 'rgba(255,255,255,0)');
+      d.fillStyle = soft;
+      d.fillRect(0, 0, 32, 32);
+    }
+    this.grain = new THREE.CanvasTexture(c0);
+    this.points = new THREE.Points(g, new THREE.PointsMaterial({ size, map: this.grain, vertexColors: true, sizeAttenuation: false, transparent: true, opacity: 0.8, depthWrite: false }));
     this.points.frustumCulled = false;
     this.points.renderOrder = 7;
     const c = new THREE.BufferGeometry();
     c.setAttribute('position', new THREE.BufferAttribute(this.cutAt, 3));
     c.setDrawRange(0, 0);
-    this.cuts = new THREE.LineSegments(c, new THREE.LineBasicMaterial({ color: 0x86a9cf, transparent: true, opacity: 0.4, depthWrite: false }));
+    this.cuts = new THREE.LineSegments(c, new THREE.LineBasicMaterial({ color: 0xf6fafc, transparent: true, opacity: 0.5, depthWrite: false }));
     this.cuts.frustumCulled = false;
     this.cuts.renderOrder = 2;
     this.root.add(this.cuts, this.points);
@@ -47,7 +61,7 @@ export class Effects {
 
   spray(x: number, z: number, vx: number, vz: number, count: number, up = 46, colour = 0xffffff): void {
     const c = new THREE.Color(colour);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < count * 3; i++) {
       const k = this.next;
       this.next = (this.next + 1) % MAX;
       this.at.set([x + (this.dice() - 0.5) * 4, 0.6, z + (this.dice() - 0.5) * 4], k * 3);
@@ -90,6 +104,7 @@ export class Effects {
 
   dispose(): void {
     this.root.removeFromParent();
+    this.grain.dispose();
     for (const o of [this.points, this.cuts]) {
       o.geometry.dispose();
       o.material.dispose();

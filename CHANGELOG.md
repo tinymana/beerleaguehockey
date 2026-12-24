@@ -2,6 +2,29 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.26.0 - 2026-12-24 - The rink, for real
+
+315 tests. Creative director, on the v0.25.0 look: "i hate how it looks looks like a kids game ... get it a photo real as you can in a 2.5 d space" (Decision 111). The game underneath is untouched: same rules, speeds and measured rates.
+
+### Changed (the 2.5D rink only; Classic is as it was)
+- **People.** New sculpted players, goalies and referees with adult proportions: a real head behind a cage, a visor or nothing, cloth sweaters draped over the pads with their own folds, printed names, numbers, crests and stripes, helmets, gloves, skates with steel, sticks with tape. About 35,000 triangles a man, a third of that on a phone.
+- **How they move.** Longer strides that push to the side, one hand on the stick at full speed, eyes on the puck, wind-ups, follow-throughs, falls, arms up after a goal.
+- **The ice.** Painted sheet under a gloss that reflects players, boards and lamps, dulled by skate cuts as the period goes on and wet behind the ice machine.
+- **The building.** Boards with dasher ads and kick plate, glass and its posts, benches and boxes, bleachers full of people in coats who stand for a goal, a working scoreboard over centre ice, rink lights with shadows.
+- **The picture.** Filmed like television: a longer lens, exposure, a little bloom on the lamps, grain. After a goal the camera goes in on the scorer.
+- **The graphics on it.** Scorebug, player plate, goal and penalty cards, intermission, three stars and final panels redone as a television broadcast, with a picture of the player in his own gear.
+- **It fills the window**, whatever its shape. **Held upright, a phone's picture is now the whole top of the screen**; held sideways it runs edge to edge under the controls, which are restyled to match.
+
+### Added
+- A computer that cannot keep up gets a softer picture first, then the plain rink in the middle of the game, without a restart, and remembers it. Changing Rink view in Options gives the full rink another try.
+
+### Known issues
+- **Still checked only in a browser drawing in software**, not on a real graphics card, phone or gamepad. How fast it runs on your machine is the first thing to find out. The full rink draws about 1.7 million triangles a frame in 148 calls.
+- Menus, Create a Player and the season screens keep the pixel look, so the two styles meet when a game starts.
+- Everyone shares one sculpted head, with different skin, hair, stubble and face protection. The face you make in Create a Player is not on the ice.
+- The first game waits a moment for the figures to load (about 3.5 MB).
+- All of it is code-made and temporary until approved. The advertisers are invented placeholders.
+
 ## 0.25.0 - 2026-12-24 - The 2.5D rink, skill levels, and a real draft
 
 309 tests. Decisions 106 to 110.

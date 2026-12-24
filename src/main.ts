@@ -1,4 +1,6 @@
+import './app/broadcast.css';
 import { gameRules } from './app/session';
+import { readyRink } from './app/rinkCanvas';
 import { sound } from './app/sound';
 import Phaser from 'phaser';
 import { ArenaLabScene } from './app/ArenaLabScene';
@@ -28,6 +30,9 @@ const game = new Phaser.Game({
 
 installTouchControls();
 fitStage(game);
+
+// The figures for the 2.5D rink: on their way before anyone presses play.
+void readyRink();
 
 // Browsers only let a page make noise once someone has touched it.
 sound.setOn(gameRules.current.sound);

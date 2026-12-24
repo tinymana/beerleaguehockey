@@ -1,39 +1,49 @@
 /**
- * The 2.5D view of a game (Decision 108): a 3D rink and 3D people seen from the 16-bit games' camera, drawn from the
- * same flat simulation as the overhead view. It reads the simulation and never writes to it. The scene that owns it
- * keeps the clock, the input and every word on the screen.
+ * The 2.5D view of a game (Decisions 108, 111): a lit rink and sculpted people seen from a broadcast position behind and
+ * above the play, drawn from the same flat simulation as the overhead view. It reads the simulation and never writes to
+ * it. The scene that owns it keeps the clock, the input and every word on the screen.
  */
 import * as THREE from 'three';
 import { lerp, rotateToward } from '../../core/math';
+import { clockText, periodText } from '../sim/match';
 import { dropSpot } from '../sim/referee';
 import { SIM_DT } from '../sim/skatingSim';
 import type { SimEvent, SkatingSim, Skater } from '../sim/skatingSim';
-import { attackEnd } from '../sim/teamAi';
 import { Arena3D, GATE } from './arena3d';
-import { Resurfacer } from './resurfacer';
 import { CAMERA3D, cameraAim, cameraDistance, followCamera } from './camera3d';
 import type { CameraState } from './camera3d';
 import { Effects } from './effects';
 import { Figure } from './figure';
+import type { FigureLook } from './figure';
+import { Ice } from './ice';
 import { kitsFor, mismatched } from './kits';
+import { surroundings } from './light';
+import type { Models } from './model';
 import { goalieKeys, refereeKeys, skaterKeys } from './pose';
-import type { GoalieLook } from './pose';
+import type { GoalieLook, Keys } from './pose';
+import { Lens } from './post';
+import { Resurfacer } from './resurfacer';
 
-/** The figures are modelled a touch larger than the rink's own 32 px player and shown at this scale. */
-const SCALE = 1.08;
+/** A little larger than life beside the net, so a man reads at this distance. */
+const SCALE = 1.1;
 
-export interface Player3D { number: number; hand: 1 | -1 }
+export interface Player3D { number: number; hand: 1 | -1; name: string }
 
 export interface Setup3D {
   sim: SkatingSim;
+  models: Models;
   colours: readonly [number, number];
+  /** What the two sides are called: on the sweaters and the scoreboard. */
+  names: readonly [string, string];
   /** Roster places: ten skaters, then the two goalies. */
   players: readonly Player3D[];
   crest: CanvasImageSource | null;
   /** Chance that each piece of a skater's gear is not his team's: high in bronze, none in gold. */
   oddGear: number;
-  /** A phone: fewer people in the stands, no reflections or cast shadows. */
+  /** A phone or a slow computer: plainer figures, fewer people in the stands, no reflections or cast shadows. */
   light: boolean;
+  /** A small screen: the camera comes in a little. */
+  near?: boolean;
 }
 
 export interface Frame3D {
@@ -47,6 +57,8 @@ export interface Frame3D {
   lead: number;
   /** The team that is celebrating a goal, or -1. */
   celebrating: 0 | 1 | -1;
+  /** A skater the camera goes in on (the man who scored), or -1. */
+  focus: number;
 }
 
 interface Actor {
@@ -59,10 +71,14 @@ interface Actor {
   wasX: number;
   wasZ: number;
   spray: number;
+  self: number;
+  gaze: number;
+  /** Where the middle of his blade is on the ice, for the puck to sit on. */
+  tip: { x: number; z: number };
 }
 
-const SKINS = [0xf0c8a0, 0xd9a577, 0xf5d6b8, 0xa8714a, 0xe8b88e, 0x7a4c32];
-const HAIR = [0x3a2616, 0x7a4b22, 0x1c1815, 0xb8803a, 0x8a8a8a, 0x9c3f1c];
+const SKINS = [0xd3a07c, 0xc48d68, 0xdbb092, 0x8f5f42, 0xcc9a78, 0x64412f];
+const HAIR = [0x241811, 0x4a2f1a, 0x120f0d, 0x7a5a34, 0x6f6b66, 0x5a2c1a];
 
 let shared: THREE.WebGLRenderer | null = null;
 
@@ -70,27 +86,37 @@ let shared: THREE.WebGLRenderer | null = null;
 function renderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer | null {
   if (shared && shared.domElement === canvas) return shared;
   try {
-    shared = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    shared = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     shared.shadowMap.enabled = true;
-    shared.shadowMap.type = THREE.PCFShadowMap;
+    shared.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Shadows are drawn once a frame, by whichever pass comes first.
+    shared.shadowMap.autoUpdate = false;
     return shared;
   } catch {
     return null;
   }
 }
 
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
 export class Rink3D {
   private readonly scene = new THREE.Scene();
-  private readonly lens = new THREE.PerspectiveCamera(CAMERA3D.fov, 1.5, 40, 2600);
-  private readonly sun = new THREE.DirectionalLight(0xffffff, 1.55);
+  private readonly camera = new THREE.PerspectiveCamera(CAMERA3D.fov, 1.5, 30, 2400);
+  private readonly key = new THREE.DirectionalLight(0xfff7ea, 2.7);
+  private readonly fill = new THREE.DirectionalLight(0xd4e4ff, 1.15);
+  private readonly around: THREE.WebGLRenderTarget;
   private readonly arena: Arena3D;
+  private readonly ice: Ice;
   private readonly effects: Effects;
+  private readonly lens: Lens;
   private readonly actors: Actor[] = [];
   private readonly goalies: { figure: Figure; k: number; side: 1 | -1; yaw: number }[] = [];
   private readonly referee: Figure;
   private refYaw = 0;
   private readonly puck: THREE.Mesh;
   private readonly puckDot: THREE.Mesh;
+  /** How far the puck is drawn from where it is: a carrier's blade is farther out than the simulation's. */
+  private readonly shift = { x: 0, z: 0 };
   private readonly trail: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly trailAt: { x: number; y: number; z: number }[] = [];
   private readonly you: THREE.Mesh;
@@ -101,9 +127,12 @@ export class Rink3D {
   private view: CameraState;
   private time = 0;
   private kick = 0;
+  /** How far the camera has gone in on somebody, 0 to 1. */
+  private close = 0;
   private wasBreak = false;
   /** The machine is back in its garage. */
   private done = false;
+  private readonly size = { w: 0, h: 0 };
   private readonly sim: SkatingSim;
 
   static create(canvas: HTMLCanvasElement, setup: Setup3D): Rink3D | null {
@@ -112,57 +141,60 @@ export class Rink3D {
   }
 
   private constructor(private readonly gl: THREE.WebGLRenderer, private readonly setup: Setup3D) {
-    const { sim, light } = setup;
+    const { sim, light, models } = setup;
     this.sim = sim;
-    const full = !light;
-    this.scene.background = new THREE.Color(0x141a31);
-    this.scene.fog = new THREE.Fog(0x141a31, 900, 1700);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8fa9d6, 1.75));
-    this.sun.castShadow = full;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const reach = 250;
-    Object.assign(this.sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 100, far: 900 });
-    this.sun.shadow.bias = -0.0008;
-    this.sun.shadow.intensity = 0.6;
-    this.scene.add(this.sun, this.sun.target);
+    this.scene.background = new THREE.Color(0x05070a);
+    this.scene.fog = new THREE.Fog(0x0b0f15, 620, 1500);
+    this.around = surroundings(gl);
+    this.scene.environment = this.around.texture;
+    this.scene.environmentIntensity = 0.46;
+    this.key.castShadow = !light;
+    this.key.shadow.mapSize.set(2048, 2048);
+    Object.assign(this.key.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 100, far: 900 });
+    this.key.shadow.bias = -0.0006;
+    this.key.shadow.normalBias = 0.35;
+    this.key.shadow.radius = 5;
+    this.scene.add(this.key, this.key.target, this.fill, this.fill.target);
 
-    this.arena = new Arena3D(sim.rink, setup.colours, setup.crest, { reflect: full, fans: light ? 0.38 : 0.62 });
+    this.arena = new Arena3D(sim.rink, models, setup.colours, { light });
+    this.ice = new Ice(sim.rink, setup.crest, gl, light);
     this.effects = new Effects(3);
-    this.scene.add(this.arena.root, this.effects.root);
-
+    this.lens = new Lens(gl, light);
     const half = (sim.rink.right - sim.rink.left) / 2;
-    this.machine = new Resurfacer(half, (sim.rink.bottom - sim.rink.top) / 2, GATE, setup.colours[0]);
-    this.scene.add(this.machine.root);
+    this.machine = new Resurfacer(half, (sim.rink.bottom - sim.rink.top) / 2, GATE, setup.colours[0], models.machine);
+    this.scene.add(this.arena.root, this.ice.mesh, this.effects.root, this.machine.root);
+
     const kits = kitsFor(setup.colours[0], setup.colours[1]);
-    const options = { reflect: full, shadow: full };
-    const person = (seed: number): { skin: number; hair: number; beard: boolean; face: 'cage' | 'visor' | 'open' } => ({
+    const person = (seed: number): Pick<FigureLook, 'skin' | 'hair' | 'beard' | 'face' | 'width'> => ({
       skin: SKINS[(seed * 7 + 1) % SKINS.length] as number,
       hair: HAIR[(seed * 5 + 2) % HAIR.length] as number,
-      beard: seed % 3 === 0,
-      face: (['visor', 'cage', 'open', 'cage', 'visor'] as const)[seed % 5] as 'cage',
+      beard: [0.12, 0.85, 0.35, 0, 0.6][seed % 5] as number,
+      face: (['visor', 'cage', 'open', 'cage', 'visor', 'visor', 'open'] as const)[seed % 7] as FigureLook['face'],
+      width: 0.96 + ((seed * 37) % 100) / 700,
     });
+    const files = { skater: { fine: models.skater, plain: models.skater_lo }, goalie: { fine: models.goalie, plain: models.goalie_lo }, referee: { fine: models.referee, plain: models.referee_lo } };
+    const build = (look: FigureLook): Figure => {
+      const f = new Figure(files[look.kind], look, { light });
+      f.root.scale.multiplyScalar(SCALE);
+      this.scene.add(f.root);
+      return f;
+    };
     for (const s of sim.skaters) {
-      const p = setup.players[s.index] ?? { number: s.index + 1, hand: 1 as const };
+      const p = setup.players[s.index] ?? { number: s.index + 1, hand: 1 as const, name: '' };
       // The same man always turns up in the same gear.
       let roll = p.number * 7919 + s.index * 104729 + 17;
       const dice = (): number => (roll = (roll * 16807) % 2147483647) / 2147483647;
-      const figure = new Figure({ kind: 'skater', kit: mismatched(kits[s.team], setup.oddGear, dice), hand: p.hand, ...person(p.number + s.index) }, String(p.number), options);
-      figure.root.scale.setScalar(SCALE);
-      this.scene.add(figure.root);
-      this.actors.push({ figure, yaw: s.facing, lean: 0, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0 });
+      dice();
+      const figure = build({ kind: 'skater', kit: mismatched(kits[s.team], setup.oddGear, dice), ...person(p.number + s.index), name: p.name, number: String(p.number), crest: setup.names[s.team] });
+      this.actors.push({ figure, yaw: s.facing, lean: 0, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0, self: dice(), gaze: 0, tip: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY } });
     }
     sim.goalies.forEach((g) => {
       const team = g.end === 'top' ? 1 : 0;
-      const p = setup.players[10 + team] ?? { number: 30 + team, hand: 1 as const };
-      // His left is +x in his own space. He catches with the left, whichever way he faces.
-      const figure = new Figure({ kind: 'goalie', kit: kits[team], hand: 1, ...person(p.number), face: 'cage' }, String(p.number), options);
-      figure.root.scale.setScalar(SCALE);
-      this.scene.add(figure.root);
+      const p = setup.players[10 + team] ?? { number: 30 + team, hand: 1 as const, name: '' };
+      const figure = build({ kind: 'goalie', kit: kits[team], ...person(p.number), face: 'open', name: p.name, number: String(p.number), crest: setup.names[team], width: 1 });
       this.goalies.push({ figure, k: 0, side: 1, yaw: g.end === 'top' ? Math.PI / 2 : -Math.PI / 2 });
     });
-    this.referee = new Figure({ kind: 'referee', kit: kits[0], hand: 1, skin: SKINS[0] as number, hair: HAIR[4] as number, beard: true, face: 'visor' }, '', options);
-    this.referee.root.scale.setScalar(SCALE);
-    this.scene.add(this.referee.root);
+    this.referee = build({ kind: 'referee', kit: kits[0], ...person(4), face: 'visor', beard: 0.5, name: '', number: '', crest: '', width: 1.02 });
 
     const add = (g: THREE.BufferGeometry, m: THREE.Material, order: number): THREE.Mesh => {
       const mesh = new THREE.Mesh(g, m);
@@ -171,38 +203,57 @@ export class Rink3D {
       this.scene.add(mesh);
       return mesh;
     };
-    this.puck = add(new THREE.CylinderGeometry(2.1, 2.1, 1.5, 14), new THREE.MeshBasicMaterial({ color: 0x090b12 }), 5);
-    this.puckDot = add(new THREE.CircleGeometry(2.4, 14).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x16305e, transparent: true, opacity: 0.4, depthWrite: false }), 3);
+    this.puck = add(new THREE.CylinderGeometry(1.25, 1.25, 0.85, 24), new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.55 }), 0);
+    this.puck.castShadow = !light;
+    this.puckDot = add(new THREE.CircleGeometry(1.9, 20).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x0c1520, transparent: true, opacity: 0.35, depthWrite: false }), 3);
     const line = new THREE.BufferGeometry();
     line.setAttribute('position', new THREE.BufferAttribute(new Float32Array(16 * 3), 3));
-    this.trail = new THREE.Line(line, new THREE.LineBasicMaterial({ color: 0x1b3468, transparent: true, opacity: 0.45 }));
+    this.trail = new THREE.Line(line, new THREE.LineBasicMaterial({ color: 0x1a222c, transparent: true, opacity: 0.32 }));
     this.trail.frustumCulled = false;
     this.trail.renderOrder = 4;
     this.scene.add(this.trail);
     this.junk.push(line, this.trail.material);
-    const hoop = (inner: number, outer: number, colour: number, opacity: number): THREE.Mesh => add(new THREE.RingGeometry(inner, outer, 36).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }), 2);
-    this.you = hoop(10, 13, 0xffc21f, 0.95);
-    this.mate = hoop(9.6, 11, 0xffffff, 0.95);
-    // Soft round shadows where there are no cast ones.
-    const blob = new THREE.CircleGeometry(8, 18).rotateX(-Math.PI / 2);
-    const ink = new THREE.MeshBasicMaterial({ color: 0x16305e, transparent: true, opacity: full ? 0.12 : 0.26, depthWrite: false });
-    this.blobs = new THREE.InstancedMesh(blob, ink, 13);
+    this.you = add(new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2), this.halo(0xffb81c, 0.95), 2);
+    this.mate = add(new THREE.PlaneGeometry(24, 24).rotateX(-Math.PI / 2), this.halo(0xffffff, 0.8), 2);
+    // Where a man stands, the light of the room does not get to the ice.
+    const blob = new THREE.PlaneGeometry(26, 26).rotateX(-Math.PI / 2);
+    const ink = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { uDark: { value: light ? 0.5 : 0.36 } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4( position, 1.0 ); }',
+      fragmentShader: 'varying vec2 vUv; uniform float uDark; void main() { float d = length( vUv - 0.5 ) * 2.0; gl_FragColor = vec4( 0.05, 0.08, 0.13, uDark * pow( max( 0.0, 1.0 - d ), 1.7 ) ); }',
+    });
+    this.blobs = new THREE.InstancedMesh(blob, ink, 14);
     this.blobs.frustumCulled = false;
-    this.blobs.renderOrder = 2;
+    this.blobs.renderOrder = 1;
     this.scene.add(this.blobs);
     this.junk.push(blob, ink, this.blobs);
 
     this.view = cameraAim(sim.rink, sim.puck, 0);
   }
 
+  /** A ring of light on the ice round somebody's skates. */
+  private halo(colour: number, strength: number): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, uniforms: { uColour: { value: new THREE.Color(colour) }, uStrength: { value: strength } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }',
+      fragmentShader: `varying vec2 vUv; uniform vec3 uColour; uniform float uStrength;
+        void main() { float d = length( vUv - 0.5 ) * 2.0; float w = fwidth( d );
+          float ring = smoothstep( 0.80 - w, 0.80 + w, d ) * ( 1.0 - smoothstep( 0.90 - w, 0.90 + w, d ) );
+          float glow = smoothstep( 0.35, 0.82, d ) * ( 1.0 - smoothstep( 0.86, 1.0, d ) ) * 0.30;
+          gl_FragColor = vec4( uColour * 1.15, max( ring, glow ) * uStrength ); }`,
+    });
+  }
+
   /** Match the drawing buffer to the size it is shown at. */
   resize(width: number, height: number): void {
-    const size = this.gl.getSize(new THREE.Vector2());
-    if (size.x === width && size.y === height) return;
+    if (this.size.w === width && this.size.h === height) return;
+    Object.assign(this.size, { w: width, h: height });
     this.gl.setPixelRatio(1);
     this.gl.setSize(width, height, false);
-    this.lens.aspect = width / height;
-    this.effects.setSize(Math.max(2, height / 190));
+    this.lens.resize(width, height);
+    this.ice.resize(width, height);
+    this.camera.aspect = width / height;
+    this.effects.setSize(Math.max(2, height / 210));
   }
 
   /** Something happened in the simulation: snow, noise in the stands, the lamp. */
@@ -213,26 +264,25 @@ export class Rink3D {
     for (const e of list) {
       if (e.type === 'goal') {
         this.arena.goal(e.end);
-        this.kick = 5;
+        this.kick = 4;
       } else if (e.type === 'hit') {
         const s = skaters[e.target];
         const a = this.actors[e.target];
         if (a) a.hit = true;
-        if (s) this.effects.spray(X(s.x), Z(s.y), s.vx * 0.5, s.vy * 0.5, 34, 70);
+        if (s) this.effects.spray(X(s.x), Z(s.y), s.vx * 0.5, s.vy * 0.5, 34, 60);
         this.arena.stir(0.9);
-        this.kick = Math.max(this.kick, 3);
+        this.kick = Math.max(this.kick, 2.5);
       } else if (e.type === 'fall') {
         const s = skaters[e.skater];
         const a = this.actors[e.skater];
         if (a) a.hit = false;
-        if (s) this.effects.spray(X(s.x), Z(s.y), s.vx * 0.6, s.vy * 0.6, 22, 52);
+        if (s) this.effects.spray(X(s.x), Z(s.y), s.vx * 0.6, s.vy * 0.6, 24, 46);
       } else if (e.type === 'shot' && e.power > 0.5) {
-        this.effects.spray(X(puck.x), Z(puck.y), puck.vx * 0.08, puck.vy * 0.08, 12, 40);
+        this.effects.spray(X(puck.x), Z(puck.y), puck.vx * 0.08, puck.vy * 0.08, 12, 36);
       } else if (e.type === 'boards' && e.speed > 130) {
-        this.effects.spray(X(puck.x), Z(puck.y), 0, 0, 8, 50);
+        this.effects.spray(X(puck.x), Z(puck.y), 0, 0, 5, 40);
       } else if (e.type === 'post' || e.type === 'crossbar') {
-        this.effects.spray(X(puck.x), Z(puck.y), 0, 0, 16, 90, 0xffd34a);
-        this.arena.stir(0.7);
+        this.arena.stir(0.8);
       } else if (e.type === 'save') {
         this.arena.stir(0.5);
         const g = this.goalies[this.sim.goalies.findIndex((k) => k.end === e.end)];
@@ -248,19 +298,21 @@ export class Rink3D {
   }
 
   private skater(s: Skater, a: Actor, f: Frame3D, blob: (x: number, z: number, k: number) => void): void {
-    const { rink } = this.sim;
+    const { rink, puck } = this.sim;
     const root = a.figure.root;
     const m = this.sim.match;
     a.passed += f.dt;
+    const hand = this.setup.players[s.index]?.hand ?? 1;
+    const rest = { time: this.time + s.index * 0.7, speed: 0, stride: 0, pushing: false, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, hand, feet: s.skill.feet, gaze: 0, self: a.self };
     if (s.out) {
       // In the box he is in the box: sitting there, thinking about it. In overtime the spare men sit on the bench.
       const boxed = m?.penalties.filter((p) => p.team === s.team).findIndex((p) => p.skater === s.index) ?? -1;
       const seat = boxed >= 0 ? this.arena.penaltySeat(s.team, boxed) : m?.phase === 'final' ? null : this.arena.bench(s.team, s.index % 5);
       root.visible = seat !== null;
       if (!seat) return;
-      root.position.set(seat.x, 0, seat.z);
+      root.position.set(seat.x, 0.8, seat.z);
       root.rotation.y = seat.turn;
-      a.figure.pose(skaterKeys({ time: this.time + s.index, speed: 0, stride: 0, pushing: false, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: true, hand: 1, feet: 30 }), { kind: 'skater' });
+      a.figure.pose(skaterKeys({ ...rest, seated: true }), this.time, 0);
       return;
     }
     root.visible = m?.phase !== 'intermission';
@@ -274,13 +326,13 @@ export class Rink3D {
     const along = speed > 1 ? (Math.cos(s.facing) * s.vx + Math.sin(s.facing) * s.vy) / speed : 1;
     const across = speed > 1 ? (Math.cos(s.facing) * s.vy - Math.sin(s.facing) * s.vx) / speed : 0;
     const braking = s.pushing && along < -0.2 && speed > 45 && s.down === 0;
-    a.yaw = rotateToward(a.yaw, s.facing, (s.down > 0 ? 3 : 18) * f.dt);
-    a.lean += (Math.max(-1, Math.min(1, across * (speed / top) * 1.5)) - a.lean) * Math.min(1, f.dt * 10);
+    a.yaw = rotateToward(a.yaw, s.facing, (s.down > 0 ? 2.5 : 13) * f.dt);
+    a.lean += (Math.max(-1, Math.min(1, across * (speed / top) * 1.7)) - a.lean) * Math.min(1, f.dt * 8);
     // Snow off the edges in a hard stop or turn.
     a.spray -= f.dt;
     if (a.spray <= 0 && s.down === 0 && speed > 70 && s.pushing && (braking || Math.abs(across) > 0.55)) {
       a.spray = 0.03;
-      this.effects.spray(x, z, s.vx * 0.55, s.vy * 0.55, braking ? 5 : 2, braking ? 44 : 26);
+      this.effects.spray(x, z, s.vx * 0.55, s.vy * 0.55, braking ? 7 : 2, braking ? 38 : 20);
     }
     const moved = Math.hypot(x - a.wasX, z - a.wasZ);
     if (moved > 7) {
@@ -294,32 +346,37 @@ export class Rink3D {
     root.position.set(x, 0, z);
     // Sim angle 0 points along +x and grows toward +z; a figure faces +z at no rotation.
     root.rotation.y = Math.PI / 2 - a.yaw;
-    a.figure.pose(
-      skaterKeys({
-        time: this.time + s.index * 0.7,
-        speed: speed / top,
-        stride: s.stride,
-        pushing: s.pushing,
-        braking,
-        lean: -a.lean,
-        hasPuck: s.hasPuck,
-        charge: s.hasPuck ? s.charge / 0.6 : s.windup / 0.6,
-        sinceShot: (this.sim.tick - s.shotTick) * SIM_DT,
-        sincePass: a.passed,
-        down: s.down,
-        fell: s.fell || 1.3,
-        hit: a.hit,
-        wobble: s.wobble,
-        bursting: s.burst > 0,
-        checking: s.checkTime > 0.15 && !s.hasPuck,
-        celebrating: f.celebrating === s.team,
-        seated: false,
-        hand: this.setup.players[s.index]?.hand ?? 1,
-        feet: s.skill.feet,
-      }),
-      { kind: 'skater' },
-    );
-    blob(x, z, s.down > 0 ? 1.4 : 1);
+    const eyes = -wrap(Math.atan2(puck.y - s.y, puck.x - s.x) - a.yaw);
+    a.gaze += ((Math.abs(eyes) > 2.4 ? 0 : eyes) - a.gaze) * Math.min(1, f.dt * 7);
+    const look = {
+      ...rest,
+      speed: speed / top,
+      stride: s.stride,
+      pushing: s.pushing,
+      braking,
+      lean: a.lean,
+      hasPuck: s.hasPuck,
+      charge: s.hasPuck ? s.charge / 0.6 : s.windup / 0.6,
+      sinceShot: (this.sim.tick - s.shotTick) * SIM_DT,
+      sincePass: a.passed,
+      down: s.down,
+      fell: s.fell || 1.3,
+      hit: a.hit,
+      wobble: s.wobble,
+      bursting: s.burst > 0,
+      checking: s.checkTime > 0.15 && !s.hasPuck,
+      celebrating: f.celebrating === s.team,
+      seated: false,
+      gaze: a.gaze,
+    };
+    const keys: Keys = skaterKeys(look);
+    a.figure.pose(keys, this.time + s.index, 0.02 + 0.13 * Math.min(1, speed / top));
+    // The middle of the blade, out on the ice.
+    const [bx, bz] = [(keys.heel[0] + keys.blade[0] * 2.3) * SCALE, (keys.heel[2] + keys.blade[2] * 2.3 + 0.7) * SCALE];
+    const [cy, sy] = [Math.cos(root.rotation.y), Math.sin(root.rotation.y)];
+    a.tip.x = x + bx * cy + bz * sy;
+    a.tip.z = z - bx * sy + bz * cy;
+    blob(x, z, s.down > 0 ? 1.35 : 1);
   }
 
   frame(f: Frame3D): void {
@@ -329,7 +386,7 @@ export class Rink3D {
     let used = 0;
     const m4 = new THREE.Matrix4();
     const blob = (x: number, z: number, k: number): void => {
-      this.blobs.setMatrixAt(used++, m4.makeScale(k, 1, k * 0.8).setPosition(x, 0.08, z));
+      this.blobs.setMatrixAt(used++, m4.makeScale(k, 1, k).setPosition(x, 0.05, z));
     };
     for (const s of sim.skaters) {
       const a = this.actors[s.index];
@@ -338,6 +395,8 @@ export class Rink3D {
     sim.goalies.forEach((g, i) => {
       const me = this.goalies[i];
       if (!me) return;
+      me.figure.root.visible = sim.match?.phase !== 'intermission';
+      if (!me.figure.root.visible) return;
       const [x, z] = [g.x - rink.centerX, g.y - rink.centerY];
       const state = f.poses[i];
       const saving = g.holding > 0 || (state !== undefined && state.time > 0);
@@ -345,14 +404,11 @@ export class Rink3D {
       me.k = saving ? Math.min(1, me.k + f.dt * 9) : 0;
       // He squares up to the puck, within reason.
       const home = g.end === 'top' ? Math.PI / 2 : -Math.PI / 2;
-      let turn = Math.atan2(puck.y - g.y, puck.x - g.x) - home;
-      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      const turn = wrap(Math.atan2(puck.y - g.y, puck.x - g.x) - home);
       me.yaw = rotateToward(me.yaw, home + Math.max(-0.75, Math.min(0.75, turn * 0.6)), 4 * f.dt);
-      me.figure.root.visible = sim.match?.phase !== 'intermission';
-      if (!me.figure.root.visible) return;
       me.figure.root.position.set(x, 0, z);
       me.figure.root.rotation.y = Math.PI / 2 - me.yaw;
-      me.figure.pose(goalieKeys({ time: this.time + i, pose, k: me.k, slide: g.vx, glove: 1, side: me.side }), { kind: 'goalie' });
+      me.figure.pose(goalieKeys({ time: this.time + i, pose, k: me.k, slide: g.vx, side: me.side, gaze: -wrap(home + turn - me.yaw) }), this.time + i, 0.02);
       blob(x, z, 1.25);
     });
     for (let i = sim.goalies.length; i < this.goalies.length; i++) (this.goalies[i] as { figure: Figure }).figure.root.visible = false;
@@ -362,55 +418,55 @@ export class Rink3D {
     if (ref && this.referee.root.visible) {
       const [x, z] = [ref.x - rink.centerX, ref.y - rink.centerY];
       const speed = Math.hypot(ref.vx, ref.vy);
-      const face = speed > 40 ? Math.atan2(ref.vy, ref.vx) : Math.atan2(puck.y - ref.y, puck.x - ref.x);
-      this.refYaw = rotateToward(this.refYaw, face, 7 * f.dt);
+      const toPuck = Math.atan2(puck.y - ref.y, puck.x - ref.x);
+      this.refYaw = rotateToward(this.refYaw, speed > 40 ? Math.atan2(ref.vy, ref.vx) : toPuck, 6 * f.dt);
       this.referee.root.position.set(x, 0, z);
       this.referee.root.rotation.y = Math.PI / 2 - this.refYaw;
       const m = sim.match;
       const spot = m && m.phase === 'faceoff' ? dropSpot(rink, m.dot) : null;
-      this.referee.pose(refereeKeys({ time: this.time, speed: speed / 170, stride: ref.stride, signal: ref.signalTime > 0 ? ref.signal : null, dropping: spot !== null && Math.hypot(spot.x - ref.x, spot.y - ref.y) < 5 }), { kind: 'referee' });
+      this.referee.pose(refereeKeys({ time: this.time, speed: speed / 170, stride: ref.stride, signal: ref.signalTime > 0 ? ref.signal : null, dropping: spot !== null && Math.hypot(spot.x - ref.x, spot.y - ref.y) < 5, gaze: -wrap(toPuck - this.refYaw) }), this.time, 0.02 + speed / 2600);
       blob(x, z, 0.9);
     }
     this.blobs.count = used;
     this.blobs.instanceMatrix.needsUpdate = true;
 
-    // The puck.
+    // The puck. On a stick it sits against the blade; off one, it eases back to exactly where the simulation has it.
     const jumped = Math.hypot(puck.x - f.prevPuck.x, puck.y - f.prevPuck.y) > 40;
-    let px = (jumped ? puck.x : lerp(f.prevPuck.x, puck.x, f.alpha)) - rink.centerX;
-    let pz = (jumped ? puck.y : lerp(f.prevPuck.y, puck.y, f.alpha)) - rink.centerY;
-    let py = 0.8 + puck.z;
+    const simX = (jumped ? puck.x : lerp(f.prevPuck.x, puck.x, f.alpha)) - rink.centerX;
+    const simZ = (jumped ? puck.y : lerp(f.prevPuck.y, puck.y, f.alpha)) - rink.centerY;
     const c = sim.carrier();
-    if (c && puck.state === 'carried') {
-      // On a moving blade it moves with the blade.
-      const a = this.actors[c.index];
-      const sway = Math.sin((this.time + c.index * 0.7) * 8) * 1.1 * Math.min(1, Math.hypot(c.vx, c.vy) / sim.tuning.maxSpeed + 0.4);
-      if (a) [px, pz] = [px + Math.sin(a.yaw) * sway, pz - Math.cos(a.yaw) * sway];
-    }
-    if (puck.state === 'held') {
-      const m = sim.match;
-      if (m && m.phase === 'faceoff' && ref) {
-        // In the referee's hand, over the dot.
-        py = 9;
-      } else if (!sim.goalies.some((g) => g.holding > 0)) py = 0.8;
-    }
+    const blade = c && puck.state === 'carried' ? this.actors[c.index]?.tip : undefined;
+    const pull = Math.min(1, f.dt * (blade ? 16 : 11));
+    this.shift.x += ((blade ? blade.x - simX : 0) - this.shift.x) * pull;
+    this.shift.z += ((blade ? blade.z - simZ : 0) - this.shift.z) * pull;
+    if (jumped) this.shift.x = this.shift.z = 0;
+    const [px, pz] = [simX + this.shift.x, simZ + this.shift.z];
+    let py = 0.45 + puck.z;
+    // In the referee's hand, over the dot.
+    if (puck.state === 'held' && sim.match?.phase === 'faceoff' && ref) py = 7.5;
+
     // Between periods the ice belongs to the machine.
-    const break_ = sim.match?.phase === 'intermission';
-    if (break_ !== this.wasBreak) {
-      this.wasBreak = break_;
+    const between = sim.match?.phase === 'intermission';
+    if (between !== this.wasBreak) {
+      this.wasBreak = between;
       this.machine.park();
       this.done = false;
       this.effects.clean();
+      this.ice.gloss.value = 1;
     }
-    this.arena.setGate(break_ && !this.done);
-    if (break_ && !this.done && this.arena.gateIsOpen()) this.done = this.machine.step(this.time, f.dt);
-    this.puck.visible = !break_;
-    this.puckDot.visible = !break_;
+    if (!between) this.ice.gloss.value = Math.max(0.25, this.ice.gloss.value - f.dt / 260);
+    this.arena.setGate(between && !this.done);
+    if (between && !this.done && this.arena.gateIsOpen()) this.done = this.machine.step(this.time, f.dt);
+    this.machine.root.visible = between || this.view.y < rink.centerY;
+    this.puck.visible = !between;
+    this.puckDot.visible = !between;
     this.puck.position.set(px, py, pz);
-    this.puckDot.position.set(px, 0.1, pz);
-    const fast = puck.state === 'free' && Math.hypot(puck.vx, puck.vy) > 190;
+    this.puck.rotation.y += f.dt * Math.hypot(puck.vx, puck.vy) * 0.03;
+    this.puckDot.position.set(px, 0.07, pz);
+    const fast = puck.state === 'free' && Math.hypot(puck.vx, puck.vy) > 230;
     if (fast) this.trailAt.unshift({ x: px, y: py, z: pz });
     else if (this.trailAt.length) this.trailAt.pop();
-    if (this.trailAt.length > 9) this.trailAt.length = 9;
+    if (this.trailAt.length > 6) this.trailAt.length = 6;
     this.trail.visible = this.trailAt.length > 1;
     if (this.trail.visible) {
       const at = this.trail.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -418,53 +474,147 @@ export class Rink3D {
       this.trail.geometry.setDrawRange(0, this.trailAt.length);
       at.needsUpdate = true;
     }
-
-    const spin = (mesh: THREE.Mesh, index: number): void => {
+    const mark = (mesh: THREE.Mesh, index: number): void => {
       const s = sim.skaters[index];
       const a = this.actors[index];
-      mesh.visible = !!s && !s.out && sim.teams && !break_;
-      if (a && mesh.visible) mesh.position.set(a.figure.root.position.x, 0.16, a.figure.root.position.z);
+      mesh.visible = !!s && !s.out && sim.teams && !between;
+      if (a && mesh.visible) mesh.position.set(a.figure.root.position.x, 0.1, a.figure.root.position.z);
     };
-    spin(this.you, sim.controlled);
-    spin(this.mate, f.mate);
-    const beat = 1 + Math.sin(this.time * 7) * 0.05;
-    this.you.scale.set(beat, 1, beat);
+    mark(this.you, sim.controlled);
+    mark(this.mate, f.mate);
+    this.you.scale.setScalar(1 + Math.sin(this.time * 6) * 0.03);
 
-    // The camera.
-    this.view = followCamera(this.view, cameraAim(rink, break_ ? { x: this.machine.truck.x + rink.centerX, y: this.machine.truck.z + rink.centerY + 14, vy: 0 } : sim.teams ? puck : { x: sim.skater.x, y: sim.skater.y, vy: sim.skater.vy }, f.lead), f.dt);
-    this.kick = Math.max(0, this.kick - f.dt * 14);
-    const shake = Math.sin(this.time * 70) * this.kick;
-    const pitch = (CAMERA3D.pitch * Math.PI) / 180;
-    const away = cameraDistance(this.lens.aspect, this.view.zoom * (this.setup.light ? CAMERA3D.phone : 1));
-    const [cx, cz] = [this.view.x - rink.centerX, this.view.y - rink.centerY];
-    this.lens.position.set(cx + shake * 0.6, Math.sin(pitch) * away + shake, cz + Math.cos(pitch) * away);
-    this.lens.lookAt(cx, 4, cz);
-    this.lens.updateProjectionMatrix();
-    this.lens.updateMatrixWorld();
-    this.sun.position.set(cx - 90, 420, cz - 130);
-    this.sun.target.position.set(cx, 0, cz);
+    if (sim.match) this.arena.showBoard({ names: this.setup.names, score: sim.score, clock: clockText(sim.match.clock), period: periodText(sim.match.period) });
 
+    this.look(f, between);
     this.arena.update(this.time, f.dt);
     this.effects.update(f.dt);
-    this.gl.render(this.scene, this.lens);
+    this.draw();
+  }
+
+  private look(f: Frame3D, between: boolean): void {
+    const { sim } = this;
+    const { rink, puck } = sim;
+    const at = between ? { x: this.machine.truck.x + rink.centerX, y: this.machine.truck.z + rink.centerY + 14, vy: 0 } : sim.teams ? puck : { x: sim.skater.x, y: sim.skater.y, vy: sim.skater.vy };
+    const star = f.focus >= 0 ? sim.skaters[f.focus] : undefined;
+    this.close += ((star && !star.out ? 1 : 0) - this.close) * (1 - Math.exp(-(star ? 2.6 : 5) * f.dt));
+    const aim = cameraAim(rink, at, f.lead, this.camera.aspect);
+    if (star && !star.out) Object.assign(aim, { x: star.x, y: star.y + 6 });
+    this.view = followCamera(this.view, aim, f.dt);
+    this.arena.showNearRail(this.close < 0.12);
+    const near = this.close * this.close * (3 - 2 * this.close);
+    this.kick = Math.max(0, this.kick - f.dt * 12);
+    const shake = Math.sin(this.time * 61) * this.kick;
+    // Nobody holds a camera perfectly still.
+    const breath = Math.sin(this.time * 0.7) * 0.5;
+    const pitch = ((CAMERA3D.pitch + (CAMERA3D.closePitch - CAMERA3D.pitch) * near) * Math.PI) / 180;
+    const away = cameraDistance(this.camera.aspect, this.view.zoom * (this.setup.near ? CAMERA3D.phone : 1) * (1 + (CAMERA3D.closeUp - 1) * near));
+    const [cx, cz] = [this.view.x - rink.centerX, this.view.y - rink.centerY];
+    this.camera.position.set(cx + shake * 0.5 + breath, Math.sin(pitch) * away + shake * 0.7, cz + Math.cos(pitch) * away);
+    this.camera.lookAt(cx + breath * 0.6, 5 + 9 * near, cz);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    this.target.set(cx + breath * 0.6, 5 + 9 * near, cz);
+    this.key.position.set(cx - 190, 380, cz + 90);
+    this.key.target.position.set(cx, 0, cz);
+    this.fill.position.set(cx + 150, 260, cz - 260);
+    this.fill.target.position.set(cx, 0, cz);
+  }
+  private readonly target = new THREE.Vector3();
+
+  private draw(): void {
+    const people = [...this.actors.map((a) => a.figure), ...this.goalies.map((g) => g.figure), this.referee];
+    this.gl.shadowMap.needsUpdate = !this.setup.light;
+    if (!this.setup.light) {
+      // First from under the ice, with the marks and the soft shadows put away.
+      const away = [this.you, this.mate, this.blobs, this.puckDot, this.trail, this.effects.root, this.arena.house];
+      const seen = away.map((o) => o.visible);
+      for (const o of away) o.visible = false;
+      for (const p of people) p.mirror(true);
+      this.ice.reflect(this.scene, this.camera, this.target);
+      for (const p of people) p.mirror(false);
+      away.forEach((o, i) => (o.visible = seen[i] as boolean));
+      // Then leave out the fine copy of anyone who is not in the picture.
+      for (const p of people) {
+        const at = this.toScreen(p.root.position.x + this.sim.rink.centerX, p.root.position.z + this.sim.rink.centerY, 12);
+        p.show(at.x > -0.12 && at.x < 1.12 && at.y > -0.16 && at.y < 1.18);
+      }
+    }
+    this.lens.draw(this.scene, this.camera, this.time);
+  }
+
+  /** A head-and-shoulders picture of a man on the roster (0 to 9 the skaters, 10 and 11 the goalies), as an image address. */
+  portrait(index: number): string {
+    const figure = index < 10 ? this.actors[index]?.figure : this.goalies[this.sim.goalies.findIndex((g) => (g.end === 'bottom' ? 10 : 11) === index)]?.figure;
+    if (!figure) return '';
+    const [w, h] = [300, 340];
+    const studio = new THREE.Scene();
+    const team = index < 10 ? (index < 5 ? 0 : 1) : index - 10;
+    studio.background = new THREE.Color(this.setup.colours[team as 0 | 1]).lerp(new THREE.Color(0x3a4048), 0.55).multiplyScalar(0.55);
+    studio.environment = this.around.texture;
+    studio.environmentIntensity = 0.75;
+    const lamp = new THREE.DirectionalLight(0xfff2e2, 2.6);
+    lamp.position.set(-30, 50, 60);
+    const back = new THREE.DirectionalLight(0xbfd4ff, 1.8);
+    back.position.set(40, 40, -50);
+    studio.add(lamp, back);
+    const root = figure.root;
+    const was = { parent: root.parent, at: root.position.clone(), turn: root.rotation.y, seen: root.visible };
+    root.position.set(0, 0, 0);
+    root.rotation.y = 0.28;
+    root.visible = true;
+    figure.pose({ ...refereeKeys({ time: 2, speed: 0, stride: 0, signal: null, dropping: false, gaze: -0.12 }), look: [-0.12, 0.02, 1] }, 0, 0);
+    figure.show(true);
+    studio.add(root);
+    const eye = new THREE.PerspectiveCamera(15, w / h, 1, 400);
+    eye.position.set(0, 25.5, 48);
+    eye.lookAt(0, 23.2, 0);
+    eye.updateMatrixWorld();
+    const lens = new Lens(this.gl, true);
+    lens.resize(w, h);
+    const out = new THREE.WebGLRenderTarget(w, h);
+    lens.draw(studio, eye, 0, out);
+    const pixels = new Uint8Array(w * h * 4);
+    this.gl.readRenderTargetPixels(out, 0, 0, w, h, pixels);
+    this.gl.setRenderTarget(null);
+    was.parent?.add(root);
+    root.position.copy(was.at);
+    root.rotation.y = was.turn;
+    root.visible = was.seen;
+    lens.dispose();
+    out.dispose();
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [w, h];
+    const g = c.getContext('2d');
+    if (!g) return '';
+    const image = g.createImageData(w, h);
+    // The page has its first row at the top.
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const [a, b] = [((h - 1 - y) * w + x) * 4, (y * w + x) * 4];
+        for (let k = 0; k < 3; k++) image.data[b + k] = pixels[a + k] as number;
+        image.data[b + 3] = 255;
+      }
+    }
+    g.putImageData(image, 0, 0);
+    return c.toDataURL('image/png');
   }
 
   /** Where a spot on the ice (rink coordinates, and height) is in the picture, as shares of its width and height. */
   toScreen(x: number, y: number, height = 0): { x: number; y: number } {
-    const v = new THREE.Vector3(x - this.sim.rink.centerX, height, y - this.sim.rink.centerY).project(this.lens);
+    const v = new THREE.Vector3(x - this.sim.rink.centerX, height, y - this.sim.rink.centerY).project(this.camera);
     return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
-  }
-
-  /** The end a team attacks: here so the scene does not have to know which way is up. */
-  attacking(team: 0 | 1): 'top' | 'bottom' {
-    return attackEnd(team);
   }
 
   dispose(): void {
     for (const a of [...this.actors, ...this.goalies]) a.figure.dispose();
     this.referee.dispose();
+    this.machine.dispose();
     this.arena.dispose();
+    this.ice.dispose();
     this.effects.dispose();
+    this.lens.dispose();
+    this.around.dispose();
     for (const j of this.junk) j.dispose();
   }
 }

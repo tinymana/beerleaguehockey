@@ -19,11 +19,11 @@ function sound(j: Joints, what: string): void {
     expect(j.feet[i][1], what).toBeGreaterThan(1);
   }
   expect(far(j.pelvis, j.neck), what).toBeCloseTo(BODY.torso, 3);
-  for (const p of [j.pelvis, j.neck, j.butt, j.heel, ...j.knees, ...j.elbows]) for (const v of p) expect(Number.isFinite(v), what).toBe(true);
+  for (const p of [j.pelvis, j.neck, j.heel, j.shaft, j.head, ...j.knees, ...j.elbows]) for (const v of p) expect(Number.isFinite(v), what).toBe(true);
 }
 
 describe('the 2.5D view (Decision 108)', () => {
-  const base: SkaterLook = { time: 1, speed: 0, stride: 0, pushing: false, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: false, hand: 1, feet: 30 };
+  const base: SkaterLook = { time: 1, speed: 0, stride: 0, pushing: false, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: false, hand: 1, feet: 30, gaze: 0.4, self: 0.3 };
 
   it('no pose stretches a limb or puts one through the ice, whatever he is doing', () => {
     const doing: Partial<SkaterLook>[] = [{}, { hasPuck: true }, { charge: 1, hasPuck: true }, { sinceShot: 0.12 }, { braking: true }, { checking: true }, { wobble: 0.4 }, { celebrating: true }, { seated: true }, { bursting: true }, ...[1.3, 0.9, 0.4, 0.05].flatMap((down) => [{ down, fell: 1.3 }, { down, fell: 1.3, hit: true }])];
@@ -32,8 +32,8 @@ describe('the 2.5D view (Decision 108)', () => {
         for (const feet of [5, 90]) for (let stride = 0; stride < 60; stride += 4) sound(joints(skaterKeys({ ...base, ...d, hand, feet, stride, speed: 1, pushing: true, lean: 0.6, time: stride / 7 })), JSON.stringify(d));
       }
     }
-    for (const pose of ['ready', 'shuffle', 'glove', 'blocker', 'pad', 'cover'] as GoalieLook['pose'][]) for (const glove of [1, -1] as const) for (const k of [0, 0.5, 1]) sound(joints(goalieKeys({ time: 2, pose, k, slide: 0, glove, side: 1 })), pose);
-    for (const signal of [null, 'goal', 'penalty', 'washout'] as const) sound(joints(refereeKeys({ time: 3, speed: 0.8, stride: 20, signal, dropping: false })), String(signal));
+    for (const pose of ['ready', 'shuffle', 'glove', 'blocker', 'pad', 'cover'] as GoalieLook['pose'][]) for (const side of [1, -1] as const) for (const k of [0, 0.5, 1]) sound(joints(goalieKeys({ time: 2, pose, k, slide: 0, side, gaze: 0.3 })), pose);
+    for (const signal of [null, 'goal', 'penalty', 'washout'] as const) sound(joints(refereeKeys({ time: 3, speed: 0.8, stride: 20, signal, dropping: false, gaze: 0 })), String(signal));
   });
 
   it('a good skater gets lower than a beginner, and a man who is down is down', () => {

@@ -14,7 +14,7 @@ export interface Kit {
   gloves: number;
 }
 
-const WHITE = 0xf1f5fb;
+const WHITE = 0xe6e8ea;
 const INK = 0x141a2e;
 
 const parts = (c: number): [number, number, number] => [(c >> 16) & 255, (c >> 8) & 255, c & 255];
@@ -51,7 +51,7 @@ export function kitsFor(home: number, away: number): [Kit, Kit] {
 }
 
 /** What people dig out of the garage. */
-const OLD_GEAR = [0x15181f, 0x15181f, 0xf1f5fb, 0x5b3a22, 0x7a1f2b, 0x1f5a3a, 0x9aa3b2, 0xc98a2b, 0x4a2a78] as const;
+const OLD_GEAR = [0x121417, 0x121417, 0x1a1c20, 0xdcdedf, 0x18233c, 0x5a1a22, 0x22392c, 0x6d737a, 0x4a3526] as const;
 
 /** One player's version of the kit. The sweater is always the team's, so you can tell the sides apart; `odd` is the chance each other piece is his own. */
 export function mismatched(kit: Kit, odd: number, dice: () => number): Kit {
@@ -60,4 +60,4 @@ export function mismatched(kit: Kit, odd: number, dice: () => number): Kit {
 }
 
 /** Pick-Up has no teams to take colours from: navy blue against white and red. */
-export const PICKUP_COLOURS: readonly [number, number] = [0x1f56c8, 0xd6303a];
+export const PICKUP_COLOURS: readonly [number, number] = [0x15357f, 0xa81c28];

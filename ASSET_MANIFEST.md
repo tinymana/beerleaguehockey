@@ -138,6 +138,15 @@ Not deployed: any zip, any full-resolution reference sheet, anything under `art/
 | --- | --- | --- | --- |
 | Nov 28 fans sheet (image generator, `BLH_fans_sheet_nov28.jpg`, 2400x1792 JPEG, kept outside the repository) | `public/assets/crowd/fans_16x24.png` (8x8 cells of 16x24) | 128x192 | v0.19.0. **Stopgap:** 64 fans reduced from about 26x46 by `scripts/art/process_fans.py` (Decision 100). The sheet's stand pieces are not used |
 
-## 2.5D rink (Decision 108, v0.25.0)
+## 2.5D rink (Decisions 108 and 111, v0.26.0)
 
-Everything in it is made in code at run time and is **temporary**: players, goalies, referee, rink, boards and advertisers, nets, benches, crowd, ice machine, sounds. No new files. The one supplied picture used is the official crest (`public/assets/arena/ice/logos/09.13/center_logo.png`), drawn on the ice in perspective.
+All of it is made in code or by our own scripts and is **temporary, for approval**. The boards, ads, glass, nets, benches, stands, ice and sounds are made at run time. Files:
+
+| File (`public/assets/`) | What | Source |
+| --- | --- | --- |
+| `rink3d/skater.bin`, `goalie.bin`, `referee.bin` and `_lo` copies | Sculpted figures and plain copies for phones | `scripts/art/sculpt/people.py`. The head is the MakeHuman base mesh with two of its targets, **CC0** |
+| `rink3d/fan_sit.bin`, `fan_lean.bin`, `fan_stand.bin`, `machine.bin` | Crowd and ice machine | `scripts/art/sculpt/things.py` |
+| `rink3d/centre_logo.webp` | The official logo at centre ice, shown in perspective | Copy of `site/assets/logo.webp`, unchanged |
+| `fonts/barlow-condensed-*.woff2`, `lobster-*.woff2` | Lettering for the television graphics, sweaters and one ad | Google Fonts, **SIL Open Font License**; licence texts beside them |
+
+Bender Auto Body, Dottie's Diner, Last Call Tap Room and Sharp Edge are invented placeholder advertisers.

@@ -6,6 +6,20 @@
     <title>Beer League Hockey</title>
     <link rel="icon" type="image/png" href="./favicon.png" />
     <style>
+      @font-face {
+        font-family: 'Barlow Condensed';
+        font-weight: 600;
+        src: url('./assets/fonts/barlow-condensed-latin-600-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'Barlow Condensed';
+        font-weight: 800;
+        src: url('./assets/fonts/barlow-condensed-latin-800-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'Lobster';
+        src: url('./assets/fonts/lobster-latin-400-normal.woff2') format('woff2');
+      }
       html,
       body {
         margin: 0;
@@ -31,12 +45,20 @@
         height: 100%;
         display: block;
       }
-      #rink3d {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
+      /* The 2.5D rink fills all the room there is (stage.ts works it out); the pixel stage steps aside for it. */
+      #rink3d,
+      #tv {
+        position: fixed;
+        left: 0;
+        top: 0;
+        width: var(--rink-w, 100vw);
+        height: var(--rink-h, 100vh);
         display: block;
+      }
+      #rink3d {
+        visibility: hidden;
+      }
+      body.rink3d #stage {
         visibility: hidden;
       }
       #game {
@@ -384,9 +406,9 @@
     </style>
   </head>
   <body>
+    <canvas id="rink3d"></canvas>
     <div id="stage">
       <img id="title-art" src="./assets/title-locker-room.png" alt="" />
-      <canvas id="rink3d"></canvas>
       <div id="game"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>

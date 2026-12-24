@@ -49,7 +49,11 @@ export class Hud {
     this.showPlate(null);
   }
 
+  /** What it says now, for the television graphics. */
+  last: BugState | null = null;
+
   update(s: BugState): void {
+    this.last = s;
     const key = JSON.stringify(s);
     if (key === this.drawn) return;
     this.drawn = key;

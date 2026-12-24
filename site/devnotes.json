@@ -2,6 +2,33 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.26.0",
+      "date": "2026-12-24",
+      "title": "The rink, for real",
+      "items": [
+        {
+          "tag": "improved",
+          "text": "The rink has been rebuilt to look like a game on TV: real-looking players in draped sweaters, ice that reflects, proper boards, glass and lights."
+        },
+        {
+          "tag": "new",
+          "text": "The camera goes in on the scorer after a goal, and the crowd gets on its feet."
+        },
+        {
+          "tag": "new",
+          "text": "TV graphics: scorebug, goal cards, penalties, intermission and three stars, with a picture of the player in his gear."
+        },
+        {
+          "tag": "improved",
+          "text": "The game fills the whole window, and much more of a phone, upright or sideways."
+        },
+        {
+          "tag": "new",
+          "text": "Slow computer? The rink simplifies itself instead of stuttering. Classic is still in Options."
+        }
+      ]
+    },
+    {
       "version": "0.25.0",
       "date": "2026-12-24",
       "title": "The big one: a 2.5D rink",
