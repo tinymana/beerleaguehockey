@@ -18,7 +18,7 @@ function state(goals: GoalRecord[]): MatchState {
   const ref = REFEREES[0];
   if (!ref) throw new Error('no referee');
   return {
-    phase: 'whistle', period: 2, clock: 75, reason: 'goal', dot: { x: 0, y: 0 }, timer: 1, sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0],
+    phase: 'whistle', period: 2, clock: 75, reason: 'goal', dot: { x: 0, y: 0 }, timer: 1, stopped: 0, sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0],
     penalties: [], pending: null, stats: [emptyStats(), emptyStats()], goals, referee: ref, shootout: null, winner: null,
   };
 }

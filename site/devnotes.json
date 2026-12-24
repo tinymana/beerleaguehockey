@@ -2,6 +2,29 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.27.0",
+      "date": "2026-12-24",
+      "title": "Flowing skating",
+      "items": [
+        {
+          "tag": "improved",
+          "text": "Skating rebuilt: players carve real curves, lean into turns, cross over, glide and come about, instead of sliding along straight lines."
+        },
+        {
+          "tag": "improved",
+          "text": "The computer players skate the same way: they weave, swerve round people, take angles and back up on defense."
+        },
+        {
+          "tag": "new",
+          "text": "Gamepad and touch sticks skate in any direction, and a light push is an easy pace."
+        },
+        {
+          "tag": "improved",
+          "text": "After a whistle everyone skates to the faceoff, and the camera moves with weight."
+        }
+      ]
+    },
+    {
       "version": "0.26.0",
       "date": "2026-12-24",
       "title": "The rink, for real",

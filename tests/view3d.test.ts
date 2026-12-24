@@ -23,13 +23,13 @@ function sound(j: Joints, what: string): void {
 }
 
 describe('the 2.5D view (Decision 108)', () => {
-  const base: SkaterLook = { time: 1, speed: 0, stride: 0, pushing: false, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: false, hand: 1, feet: 30, gaze: 0.4, self: 0.3 };
+  const base: SkaterLook = { time: 1, speed: 0, cycle: 0.2, drive: 0, backing: 0, braking: false, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: false, hand: 1, feet: 30, gaze: 0.4, self: 0.3 };
 
   it('no pose stretches a limb or puts one through the ice, whatever he is doing', () => {
     const doing: Partial<SkaterLook>[] = [{}, { hasPuck: true }, { charge: 1, hasPuck: true }, { sinceShot: 0.12 }, { braking: true }, { checking: true }, { wobble: 0.4 }, { celebrating: true }, { seated: true }, { bursting: true }, ...[1.3, 0.9, 0.4, 0.05].flatMap((down) => [{ down, fell: 1.3 }, { down, fell: 1.3, hit: true }])];
     for (const d of doing) {
       for (const hand of [1, -1] as const) {
-        for (const feet of [5, 90]) for (let stride = 0; stride < 60; stride += 4) sound(joints(skaterKeys({ ...base, ...d, hand, feet, stride, speed: 1, pushing: true, lean: 0.6, time: stride / 7 })), JSON.stringify(d));
+        for (const feet of [5, 90]) for (const lean of [-1, 0, 0.6]) for (const backing of [0, 1]) for (let cycle = 0; cycle < 1; cycle += 0.09) sound(joints(skaterKeys({ ...base, ...d, hand, feet, cycle, drive: 1, speed: 1, backing, lean, time: cycle * 9 })), JSON.stringify(d));
       }
     }
     for (const pose of ['ready', 'shuffle', 'glove', 'blocker', 'pad', 'cover'] as GoalieLook['pose'][]) for (const side of [1, -1] as const) for (const k of [0, 0.5, 1]) sound(joints(goalieKeys({ time: 2, pose, k, slide: 0, side, gaze: 0.3 })), pose);
@@ -37,7 +37,7 @@ describe('the 2.5D view (Decision 108)', () => {
   });
 
   it('a good skater gets lower than a beginner, and a man who is down is down', () => {
-    const at = (feet: number): number => skaterKeys({ ...base, feet, speed: 1, pushing: true, stride: 10 }).pelvis[1];
+    const at = (feet: number): number => skaterKeys({ ...base, feet, speed: 1, drive: 1, cycle: 10 }).pelvis[1];
     expect(at(80)).toBeLessThan(at(6) - 1);
     expect(skaterKeys({ ...base, down: 0.7, fell: 1.3 }).pelvis[1]).toBeLessThan(4);
   });

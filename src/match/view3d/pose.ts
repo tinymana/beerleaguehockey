@@ -48,9 +48,11 @@ export interface SkaterLook {
   time: number;
   /** 0 standing to 1 at full speed (can pass 1 in a burst). */
   speed: number;
-  /** Distance skated, for the stride. */
-  stride: number;
-  pushing: boolean;
+  /** How far through his strides he is, in whole left-and-right cycles, and how hard he is striding: 0 gliding, 1 flat out. */
+  cycle: number;
+  drive: number;
+  /** Skating backwards, 0 to 1. */
+  backing: number;
   braking: boolean;
   /** -1 leaning right to 1 leaning left. */
   lean: number;
@@ -176,15 +178,39 @@ function leg(u: number, side: 1 | -1, long: number, wide: number): { foot: V3; t
   return { foot: under, toe: [0, 0, 1] };
 }
 
+/**
+ * One leg through a crossover, turning left (mirror it for right). The outside skate steps over in front of the other
+ * and lands inside the turn; the inside one pushes away underneath him and comes home low.
+ */
+function crossover(u: number, outside: boolean): { foot: V3; toe: V3 } {
+  const t = u - Math.floor(u);
+  const A = BODY.ankle;
+  const path: [number, V3][] = outside
+    ? [[0, [-3.3, A, -1.6]], [0.2, [-1.9, A + 1.5, 0.6]], [0.42, [1.5, A + 0.5, 2.7]], [0.52, [1.5, A, 2.4]], [1, [-3.3, A, -1.6]]]
+    : [[0, [2.0, A, 1.2]], [0.5, [-2.7, A, -2.7]], [0.62, [-2.2, A + 0.7, -2.6]], [0.86, [1.5, A + 0.45, 0.6]], [1, [2.0, A, 1.2]]];
+  for (let i = 1; i < path.length; i++) {
+    const [t0, a] = path[i - 1] as [number, V3];
+    const [t1, b] = path[i] as [number, V3];
+    if (t <= t1) return { foot: mix(a, b, smooth((t - t0) / (t1 - t0))), toe: [0.34, 0, 0.94] };
+  }
+  return { foot: path[0]?.[1] ?? [0, A, 0], toe: [0, 0, 1] };
+}
+
+/** One leg skating backwards: a cut out and round like the letter C, never leaving the ice. */
+function cut(u: number, side: 1 | -1, long: number): { foot: V3; toe: V3 } {
+  const a = u * Math.PI * 2;
+  const out = Math.max(0, Math.sin(a));
+  return { foot: [side * (1.7 + 2.5 * out * long), BODY.ankle, 0.9 - 2.3 * Math.cos(a) * long * (out > 0 ? 1 : 0.6)], toe: [side * (0.12 - 0.5 * Math.cos(a) * out * long), 0, 1] };
+}
+
 const KNEES: [V3, V3] = [[0.28, 0.15, 1], [-0.28, 0.15, 1]];
 
 export function skaterKeys(s: SkaterLook): Keys {
   const good = clamp01((s.feet - 6) / 44);
   const speed = Math.min(1.2, s.speed);
   const h = s.hand;
-  // A learner takes short quick steps; a good skater long ones.
-  const cycle = s.stride / (46 + 40 * good);
-  const going = s.pushing && !s.braking && s.charge < 0.2 ? smooth(speed * 2.4 + 0.2) : 0;
+  const { cycle } = s;
+  const going = s.braking ? 0 : clamp01(s.drive) * (1 - smooth(s.charge * 3) * 0.8);
   const long = going * (0.38 + 0.62 * good) * (s.bursting ? 1.12 : 1);
   const breath = Math.sin(s.time * 1.9 + s.self * 6) * 0.08;
   const crouch = (0.8 + good * 1.7) * clamp01(0.45 + speed * 0.8) + (s.bursting ? 0.5 : 0) + s.self * 0.5;
@@ -192,16 +218,36 @@ export function skaterKeys(s: SkaterLook): Keys {
 
   // ---- legs and hips
   const [a, b] = [leg(cycle, 1, long, long), leg(cycle + 0.5, -1, long, long)];
+  // Round a turn at speed he does not stride, he crosses over: the harder the turn the more of it.
+  const over = smooth((Math.abs(s.lean) - 0.26) / 0.34) * smooth(speed * 2 - 0.5) * (0.35 + 0.65 * good) * (1 - s.backing);
+  if (over > 0 && going > 0) {
+    const left = s.lean > 0;
+    const [out, inn] = [crossover(cycle, true), crossover(cycle + 0.02, false)];
+    const m = (p: V3): V3 => (left ? p : [-p[0], p[1], p[2]]);
+    const [ca, cb] = left ? [inn, out] : [out, inn];
+    const k = over * clamp01(going * 1.6);
+    [a.foot, a.toe] = [mix(a.foot, m(ca.foot), k), mix(a.toe, m(ca.toe), k)];
+    [b.foot, b.toe] = [mix(b.foot, m(cb.foot), k), mix(b.toe, m(cb.toe), k)];
+  }
+  if (s.backing > 0) {
+    const [ca, cb] = [cut(cycle, 1, long), cut(cycle + 0.5, -1, long)];
+    [a.foot, a.toe] = [mix(a.foot, ca.foot, s.backing), mix(a.toe, ca.toe, s.backing)];
+    [b.foot, b.toe] = [mix(b.foot, cb.foot, s.backing), mix(b.toe, cb.toe, s.backing)];
+  }
   // Coasting: one skate a little ahead of the other, weight over both.
   const ahead = (s.self > 0.5 ? 1 : -1) * 0.9;
   const width = 1.9 + 0.5 * (1 - good) + 0.5 * s.self;
   const glide: [V3, V3] = [[width, BODY.ankle, 0.3 + ahead], [-width, BODY.ankle, 0.3 - ahead]];
   const feet: [V3, V3] = [mix(glide[0], a.foot, going), mix(glide[1], b.foot, going)];
   const toes: [V3, V3] = [mix([0.18, 0, 1], a.toe, going), mix([-0.18, 0, 1], b.toe, going)];
-  const sway = -Math.sin(phase + 0.5) * long;
+  const sway = -Math.sin(phase + 0.5) * long * (1 - over * 0.7) * (1 - s.backing * 0.5);
   let bow = 0.42 + good * 0.24 * speed + 0.12 * going + (s.bursting ? 0.1 : 0) + s.self * 0.06;
-  const pelvis: V3 = [sway * 1.0, 11.9 - crouch + breath, -1.5 - 0.9 * bow];
-  let twist = Math.sin(phase) * 0.2 * long;
+  // Going backwards he sits down into it with his chest up.
+  bow -= 0.2 * s.backing * bow;
+  // Up and down with each push, a little: down as he loads the leg, up as it straightens.
+  const pelvis: V3 = [sway * 1.0, 11.9 - crouch + breath - 0.35 * long * Math.cos(phase * 2) - 0.5 * over - 0.5 * s.backing, -1.5 - 0.9 * bow - 0.7 * s.backing];
+  // Shoulders swing against the legs, and lead him into a turn.
+  let twist = Math.sin(phase) * 0.22 * long * (1 - over * 0.6) - s.lean * 0.22;
   let roll = sway * 0.05;
 
   if (s.braking) {
@@ -219,7 +265,7 @@ export function skaterKeys(s: SkaterLook): Keys {
   const sent = Math.min(s.sinceShot, s.sincePass);
   const loaded = s.charge > 0 || sent < 0.5 || s.checking;
   // Moving the puck from side to side when he has it.
-  const dangle = s.hasPuck ? Math.sin(s.time * 7.5) * 1.5 * clamp01(speed + 0.35) : 0;
+  const dangle = s.hasPuck ? Math.sin(s.time * 5.6) * 1.6 * clamp01(speed + 0.35) : 0;
   let heel: V3 = [h * 0.2 + dangle, 0.45, 10];
   let shaft: V3 = [-h * 4.7 - dangle * 0.4, 11.6 - crouch * 0.5, -8.6];
   let blade: V3 = [h * 0.46, 0, 0.89];
@@ -230,9 +276,10 @@ export function skaterKeys(s: SkaterLook): Keys {
     shaft = [-h * 5.0, 11.2 - crouch * 0.5, -8.4];
   }
   let free: V3 | null = null;
-  if (!s.hasPuck && !loaded && going > 0.55 && speed > 0.55 && good > 0.25) {
+  const loose = !s.hasPuck && !loaded && good > 0.25 ? smooth((speed - 0.55) / 0.25) * smooth((going - 0.4) / 0.25) * (1 - s.backing) : 0;
+  if (loose > 0) {
     // Flat out without the puck: top hand only, the other arm driving.
-    const k = smooth((speed - 0.55) / 0.2);
+    const k = loose;
     const drive = Math.sin(phase + (h === 1 ? 0 : Math.PI));
     free = [h * (4.6 + 0.5 * drive), 10.6 + 1.6 * Math.max(0, drive), 1.6 + 5.2 * drive];
     heel = mix(heel, [-h * 1.2 - h * drive * 1.6, 0.9, 12.4], k);
@@ -290,7 +337,7 @@ export function skaterKeys(s: SkaterLook): Keys {
   if (free) {
     // The bottom hand is off the stick.
     const i = h === 1 ? 0 : 1;
-    const k = smooth((speed - 0.55) / 0.2);
+    const k = loose;
     held.hands[i] = mix(held.hands[i], free, k);
     held.thumbs[i] = mix(held.thumbs[i], [-h * 0.2, 0.9, 0.3], k);
   }
@@ -380,7 +427,7 @@ export function skaterKeys(s: SkaterLook): Keys {
     }
     keys = blend(keys, lying, flat);
   }
-  return leaning(keys, s.down > 0 || s.celebrating ? 0 : s.lean * 0.42);
+  return leaning(keys, s.down > 0 || s.celebrating ? 0 : s.lean * 0.5);
 }
 
 /** The whole man tipped into a turn about his edges, with both skates still on the ice. */
@@ -452,7 +499,7 @@ export function goalieKeys(g: GoalieLook): Keys {
 export type RefLook = { time: number; speed: number; stride: number; signal: 'goal' | 'penalty' | 'washout' | null; dropping: boolean; gaze: number };
 
 export function refereeKeys(r: RefLook): Keys {
-  const cycle = r.stride / 64;
+  const cycle = r.stride / 104;
   const going = smooth(r.speed * 2.2);
   const long = going * 0.72;
   const [a, b] = [leg(cycle, 1, long, long), leg(cycle + 0.5, -1, long, long)];

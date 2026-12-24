@@ -14,7 +14,7 @@ function final(goals: GoalRecord[], saves: [number, number], winner: 0 | 1): Mat
   stats[0].saves = saves[0];
   stats[1].saves = saves[1];
   return {
-    phase: 'final', period: 3, clock: 0, reason: 'goal', dot: { x: 0, y: 0 }, timer: 0, sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0],
+    phase: 'final', period: 3, clock: 0, reason: 'goal', dot: { x: 0, y: 0 }, timer: 0, stopped: 0, sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0],
     penalties: [], pending: null, stats, goals, referee: ref, shootout: null, winner,
   };
 }

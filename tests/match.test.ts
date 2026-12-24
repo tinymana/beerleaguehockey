@@ -595,7 +595,7 @@ describe('after a goal: time to read who scored', () => {
     sim.step({ moveX: 1, moveY: 0, shoot: false, pass: true });
     for (let i = 0; i < 90 && !rw.hasPuck; i++) sim.step(IDLE);
     expect(rw.hasPuck).toBe(true);
-    [rw.x, rw.y, rw.facing] = [RINK.centerX, top + 40, UP];
+    [rw.x, rw.y, rw.facing, rw.vx, rw.vy] = [RINK.centerX, top + 40, UP, 0, 0];
     sim.step({ moveX: 0, moveY: 0, shoot: true });
     const events: SimEvent[] = [];
     for (let i = 0; i < 60 && !events.some((e) => e.type === 'goal'); i++) events.push(...sim.step(IDLE));
@@ -608,7 +608,7 @@ describe('after a goal: time to read who scored', () => {
     expect([m.phase, m.reason]).toEqual(['whistle', 'goal']);
     // Shoot: on with the faceoff.
     sim.skipGoalPause();
-    for (let i = 0; i < 30; i++) sim.step(IDLE);
+    for (let i = 0; i < 80; i++) sim.step(IDLE);
     expect(m.phase).toBe('faceoff');
     expect([m.dot.x, m.dot.y]).toEqual([RINK.centerX, RINK.centerY]);
   });

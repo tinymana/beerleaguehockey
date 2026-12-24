@@ -285,3 +285,7 @@ The biggest risk is arcade feel, which no document can settle, so it is tackled 
 - **The picture** is drawn in high range with four samples, then exposed, bloomed, graded and grained in `post.ts`.
 - **Words** are a page layer (`#tv`, `src/app/broadcast.ts`) fed one plain `TvState` a frame. Phaser's camera is hidden in this view but its scene still runs the game, input and sound.
 - **Slow machines.** `Sharpness` (`src/app/rinkCanvas.ts`) softens the picture after a slow spell, then rebuilds the view with `light` on: plain copies of the figures, no reflection, shadows or bloom. Phones start there.
+
+## Skating (v0.27.0)
+
+`src/match/sim/skating.ts` is one pure function, `skate(skater, want, legs, dt)`. The state is a velocity, the way he faces, and how hard he is turning. A direction held bends the velocity round at a rate limited by grip over speed and eased in and out, so any change of direction, from keys, a stick or the computer, is a curve. `SkatingSim.stepSkater` works out his legs (top speed, push, grip) from the tuning, his ratings, the level and what he is doing, and calls it. The computer (`teamAi.ts`) gives a direction, an effort and sometimes a way to face; it adds up where he wants to be, the play's own speed, and room round other people. `scripts/measure_play.ts` measures movement as well as scoring.

@@ -96,9 +96,9 @@ describe('skating', () => {
     expect(braking.skater.vx).toBeLessThan(gliding.skater.vx);
   });
 
-  it('slides through a turn, more so with low turning responsiveness', () => {
-    const loose = skatingOnly({ ...cloneTuning(), turnResponse: 1 });
-    const tight = skatingOnly({ ...cloneTuning(), turnResponse: 15 });
+  it('carries through a turn, more so with less edge grip', () => {
+    const loose = skatingOnly({ ...cloneTuning(), edgeGrip: 300 });
+    const tight = skatingOnly({ ...cloneTuning(), edgeGrip: 2000 });
     for (const sim of [loose, tight]) {
       run(sim, RIGHT, 0.6);
       run(sim, UP, 0.2);
@@ -112,9 +112,9 @@ describe('skating', () => {
   it('turns the body toward the held direction', () => {
     const sim = skatingOnly();
     run(sim, RIGHT, 0.5);
-    expect(sim.skater.facing).toBeCloseTo(0, 5);
-    run(sim, DOWN, 0.5);
-    expect(sim.skater.facing).toBeCloseTo(Math.PI / 2, 5);
+    expect(sim.skater.facing).toBeCloseTo(0, 2);
+    run(sim, DOWN, 1.2);
+    expect(sim.skater.facing).toBeCloseTo(Math.PI / 2, 2);
   });
 });
 
@@ -289,11 +289,15 @@ describe('determinism and tuning', () => {
 
   it('reads tuning live, so panel changes apply without a restart', () => {
     const sim = skatingOnly();
-    run(sim, RIGHT, 0.7);
+    run(sim, RIGHT, 0.95);
     expect(speed(sim)).toBeCloseTo(DEFAULT_TUNING.maxSpeed, 3);
     sim.tuning.maxSpeed = 90;
     sim.step(RIGHT);
-    expect(speed(sim)).toBeCloseTo(90, 3);
+    // He eases down to it; he does not hit a wall.
+    expect(speed(sim)).toBeLessThan(DEFAULT_TUNING.maxSpeed);
+    expect(speed(sim)).toBeGreaterThan(160);
+    run(sim, LEFT, 1.6);
+    expect(speed(sim)).toBeCloseTo(90, 2);
   });
 
   it('exposes every tuning value in the panel spec, with defaults inside range', () => {

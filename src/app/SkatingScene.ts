@@ -14,10 +14,10 @@ import { isTouch, showTouchControls, touchState } from './touchControls';
 import { setTitleArtVisible } from './stage';
 import { directionIndex8, lerp } from '../core/math';
 import { Rng } from '../core/rng';
-import { quantize8 } from '../match/sim/input';
+import { quantize8, stickMove } from '../match/sim/input';
 import type { SimInput } from '../match/sim/input';
 import { SIM_DT, SkatingSim } from '../match/sim/skatingSim';
-import { clockText, periodText } from '../match/sim/match';
+import { MATCH, clockText, periodText } from '../match/sim/match';
 import { GOALIE_INDEX, makePickupRoster, withCreatedPlayer } from '../dynasty/pickupRoster';
 import { goalieModsFromRatings, modsFromRatings } from '../match/sim/skaterMods';
 import { loadCreatedPlayers } from './createdPlayerStore';
@@ -520,14 +520,14 @@ export class SkatingScene extends Phaser.Scene {
       x = touchState.x;
       y = touchState.y;
     }
-    const move = quantize8(x, y);
-    // A stick's exact direction goes along for shots (Decision 99); skating stays eight-way.
-    const len = Math.hypot(x, y);
-    const stick = !keyboard && (move.x !== 0 || move.y !== 0) && len > 0;
+    // Keys give eight directions and he curves between them; a stick is followed exactly, and a light push is an easy pace (Decision 112).
+    const move = keyboard ? { ...quantize8(x, y), effort: 1 } : stickMove(x, y);
+    const stick = !keyboard && (move.x !== 0 || move.y !== 0);
     return {
-      ...(stick ? { aimX: x / len, aimY: y / len } : {}),
+      ...(stick ? { aimX: move.x, aimY: move.y } : {}),
       moveX: move.x,
       moveY: move.y,
+      effort: move.effort,
       shoot: k.space.isDown || k.j.isDown || k.x.isDown || padShoot || touchState.shoot,
       pass: k.z.isDown || k.k.isDown || k.shift.isDown || padPass || touchState.pass,
       aimHelp: keyboard,
@@ -706,7 +706,9 @@ export class SkatingScene extends Phaser.Scene {
     this.goaliePoses.forEach((p) => {
       if (p.time > 0) p.time -= dt;
     });
-    const scored = m && m.phase === 'whistle' && m.reason === 'goal' ? m.goals[m.goals.length - 1] : undefined;
+    const goal = m && m.phase === 'whistle' && m.reason === 'goal' ? m.goals[m.goals.length - 1] : undefined;
+    // Arms up and the camera in close until they turn for the faceoff. The goal that wins it in overtime has no faceoff.
+    const scored = goal && m && (m.stopped < MATCH.celebrate + 0.2 || m.period > MATCH.periods) ? goal : undefined;
     const won = m && m.phase === 'final' && m.winner !== null ? m.winner : -1;
     view.resize(...this.sharp.size());
     view.frame({ alpha, dt, prev: this.prevSkaters, prevPuck: { x: this.prev.px, y: this.prev.py }, poses: this.goaliePoses, mate: mate ? mate.index : -1, lead: tuning.cameraLookahead, celebrating: scored ? scored.team : won, focus: scored ? scored.scorer : -1 });

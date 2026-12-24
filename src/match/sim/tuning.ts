@@ -12,6 +12,7 @@ export interface Tuning {
   acceleration: number;
   deceleration: number;
   turnResponse: number;
+  edgeGrip: number;
   iceFriction: number;
   puckFriction: number;
   pickupRadius: number;
@@ -27,7 +28,8 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   maxSpeed: 175,
   acceleration: 420,
   deceleration: 620,
-  turnResponse: 6,
+  turnResponse: 7,
+  edgeGrip: 820,
   iceFriction: 0.55,
   puckFriction: 0.45,
   pickupRadius: 9 * PLAY_SCALE,
@@ -52,7 +54,8 @@ export const TUNING_SPECS: readonly TuningSpec[] = [
   { key: 'maxSpeed', label: 'Max skating speed', unit: 'px/s', min: 60, max: 360, step: 5, help: 'Top speed at full stride.' },
   { key: 'acceleration', label: 'Acceleration', unit: 'px/s2', min: 80, max: 1600, step: 20, help: 'How fast speed builds while a direction is held.' },
   { key: 'deceleration', label: 'Deceleration', unit: 'px/s2', min: 80, max: 2400, step: 20, help: 'Braking when the stick is pushed against travel.' },
-  { key: 'turnResponse', label: 'Turning responsiveness', unit: '1/s', min: 0.5, max: 20, step: 0.5, help: 'How fast sideways slide is shed in a turn. Low is slippery, high is on rails.' },
+  { key: 'turnResponse', label: 'Turning responsiveness', unit: '1/s', min: 0.5, max: 20, step: 0.5, help: 'How strongly he steers toward the held direction, and how soon he straightens out of a turn. Low is lazy, high is eager.' },
+  { key: 'edgeGrip', label: 'Edge grip', unit: 'px/s2', min: 200, max: 3000, step: 20, help: 'How tight a turn his edges hold at speed. Low gives long sweeping curves, high gives sharp ones.' },
   { key: 'iceFriction', label: 'Ice friction', unit: '1/s', min: 0, max: 4, step: 0.05, help: 'Glide drag with no direction held. Low means long glides.' },
   { key: 'puckFriction', label: 'Puck friction', unit: '1/s', min: 0, max: 3, step: 0.05, help: 'How quickly a loose puck slows.' },
   { key: 'pickupRadius', label: 'Puck pickup radius', unit: 'px', min: 3, max: 24, step: 0.5, help: 'Distance from the stick blade at which a loose puck is collected.' },
@@ -82,8 +85,6 @@ export const FEEL = Object.freeze({
   pickupCooldown: 0.35,
   /** A puck moving faster than this relative to the skater cannot be collected. */
   pickupMaxRelativeSpeed: 420,
-  /** Radians per second the skater's body rotates toward the held direction. */
-  facingTurnRate: 16,
   skaterBoardRestitution: 0.1,
   /** Speed below which a gliding skater comes to rest. */
   restSpeed: 2,

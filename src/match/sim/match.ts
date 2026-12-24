@@ -24,11 +24,16 @@ export const MATCH = {
   maxBoxed: 2,
   /** Seconds between a whistle and the teams lining up, and the least and most the referee waits before dropping the puck. */
   whistlePause: 1,
-  dropWait: [0.9, 1.7] as const,
+  dropWait: [0.55, 1.2] as const,
+  /** After a whistle everyone coasts this long, then skates to his place; after a goal the scorers have longer to enjoy it. The drop waits for them, this long at most. */
+  coast: 0.35,
+  celebrate: 2.3,
+  dejected: 1.3,
+  gather: 3.4,
   /** Seconds after the drop in which a button press wins the draw; pressing before the drop locks a centre out this long. */
-  /** Seconds play stops after a goal, long enough to read who scored; the shoot button cuts it to `goalSkip`. */
+  /** Seconds play stops after a goal, long enough to read who scored; after the shoot button everyone has `goalSkip` more to get to his place. */
   goalPause: 4,
-  goalSkip: 0.3,
+  goalSkip: 1.2,
   /** Seconds play stops for a penalty at the least, so the call can be read (the walk to the box can make it longer). */
   penaltyPause: 2.6,
   /** A beat between the foul and the whistle: the referee's arm goes up, play carries on, then he blows it down. */
@@ -154,6 +159,8 @@ export interface MatchState {
   dot: { x: number; y: number };
   /** Seconds left in the current pause (whistle, or the wait before the drop). */
   timer: number;
+  /** Seconds since the whistle. */
+  stopped: number;
   /** Draw: seconds since the drop, the skater taking it for each team, when the computer's centres press, and lock-outs. */
   sinceDrop: number;
   taker: [number, number];

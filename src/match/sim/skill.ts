@@ -26,6 +26,8 @@ export interface LevelRules {
   checkWait: readonly [number, number];
   passChance: number;
   shootChance: number;
+  /** How loosely the computer aims when it just throws the puck at the net: the spread of where it is sent, in net half-widths. Above 1 some go wide. */
+  wild: number;
   /** How far the computer's skaters leave their positions and chase the puck, 0 to 1. */
   swarm: number;
   /** Chance per tick that a computer carrier with room ahead turns it on. */
@@ -37,9 +39,9 @@ export interface LevelRules {
 }
 
 export const LEVELS: Readonly<Record<SkillLevel, LevelRules>> = {
-  bronze: { id: 'bronze', label: 'Bronze', shift: -16, mismatch: 17, oddGear: 0.6, goalieShift: -26, pace: 0.92, rough: 0.01, checkWait: [70, 60], passChance: 0.06, shootChance: 0.12, swarm: 0.45, burst: 0, jar: 0.3, bodyCalls: 1 },
-  silver: { id: 'silver', label: 'Silver', shift: 0, mismatch: 9, oddGear: 0.25, goalieShift: -4, pace: 1, rough: 0.05, checkWait: [16, 22], passChance: 0.12, shootChance: 0.1, swarm: 0.1, burst: 0.006, jar: 0.18, bodyCalls: 1 },
-  gold: { id: 'gold', label: 'Gold', shift: 26, mismatch: 3, oddGear: 0, goalieShift: 40, pace: 1.06, rough: 0.4, checkWait: [9, 12], passChance: 0.2, shootChance: 0.09, swarm: 0, burst: 0.015, jar: 0.4, bodyCalls: 0.55 },
+  bronze: { id: 'bronze', label: 'Bronze', shift: -16, mismatch: 17, oddGear: 0.6, goalieShift: -26, pace: 0.92, rough: 0.01, checkWait: [70, 60], passChance: 0.06, shootChance: 0.1, wild: 2.9, swarm: 0.45, burst: 0, jar: 0.3, bodyCalls: 1 },
+  silver: { id: 'silver', label: 'Silver', shift: 0, mismatch: 9, oddGear: 0.25, goalieShift: -4, pace: 1, rough: 0.05, checkWait: [16, 22], passChance: 0.12, shootChance: 0.12, wild: 1.7, swarm: 0.1, burst: 0.006, jar: 0.18, bodyCalls: 1 },
+  gold: { id: 'gold', label: 'Gold', shift: 26, mismatch: 3, oddGear: 0, goalieShift: 40, pace: 1.06, rough: 0.4, checkWait: [9, 12], passChance: 0.2, shootChance: 0.1, wild: 1.3, swarm: 0, burst: 0.015, jar: 0.4, bodyCalls: 0.55 },
 };
 
 /** One skater's own skill, 1 to 99. */
@@ -56,13 +58,13 @@ export const ORDINARY_SKILL: Readonly<SkaterSkill> = Object.freeze({ feet: 30, h
 
 export const SKILL = {
   /** Chance that a hard turn or stop at speed puts a skater of rating 5 on the ice, and how fast that shrinks with rating (rating points per factor of e). */
-  slip: 0.038,
+  slip: 0.062,
   slipFade: 13,
   /** A near thing (he wobbles and loses speed) is this many times likelier than a fall. */
   wobble: 2,
   /** A turn is hard when he is above this share of his top speed and pushes this far off the way he is going (cosine). */
   hardSpeed: 0.55,
-  hardTurn: 0.3,
+  hardTurn: 0.42,
   /** Below this rating he can also just catch an edge: chance a second at rating 1, at speed. */
   learner: 22,
   catchEdge: 0.03,
@@ -86,7 +88,7 @@ export const SKILL = {
   /** Carrying the puck costs this share of top speed, so a chaser can catch him. */
   carry: 0.97,
   /** Two opponents closing faster than this is a collision, not a bump, and the seconds before either can be in another. */
-  collide: 165,
+  collide: 128,
   collideWait: 0.9,
   /** Chance a carrier who stays on his feet through a collision still loses the puck. */
   jarLoose: 0.4,

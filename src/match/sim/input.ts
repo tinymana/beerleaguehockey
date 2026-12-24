@@ -3,6 +3,10 @@ export interface SimInput {
   moveX: number;
   moveY: number;
   shoot: boolean;
+  /** How much of his top speed he wants, 0 to 1: a light push on a stick, or a computer skater easing into his place. Left out, all of it. */
+  effort?: number;
+  /** Computer skaters only: where he looks while he goes, radians, when he is backing up. */
+  face?: number;
   /** Pass to a teammate; without the puck, take control of the teammate nearest it. 5-on-5 only. */
   pass?: boolean;
   /** The contact button, in a full game: tap to stick check, hold to bump, hold too long and it is a check. */
@@ -14,7 +18,7 @@ export interface SimInput {
   aimHelp?: boolean;
   /**
    * The exact direction a stick is pushed, as a unit vector, when the input comes from a gamepad or touch stick.
-   * Skating still goes one of eight ways (moveX, moveY); a shot goes exactly this way (Decision 99). Left out for a keyboard.
+   * A shot goes exactly this way (Decision 99), and since Decision 112 so does he. Left out for a keyboard.
    */
   aimX?: number;
   aimY?: number;
@@ -32,9 +36,16 @@ export const NO_INPUT: Readonly<SimInput> = Object.freeze({ moveX: 0, moveY: 0, 
 
 const DIAGONAL = Math.SQRT1_2;
 
+/** A stick's push as a direction and how much of his speed it asks for: any direction at all, full speed from most of the way out. */
+export function stickMove(x: number, y: number, deadzone = 0.28): { x: number; y: number; effort: number } {
+  const len = Math.hypot(x, y);
+  if (len < deadzone) return { x: 0, y: 0, effort: 0 };
+  return { x: x / len, y: y / len, effort: Math.min(1, 0.45 + (0.55 * (len - deadzone)) / (0.8 - deadzone)) };
+}
+
 /**
- * Snap any stick or key vector to one of eight directions (or none).
- * Arcade hockey skating is eight-way: analog sticks are quantized on purpose.
+ * Snap a key vector to one of eight directions (or none). Only keys are eight-way: what the skater does with a
+ * direction is a curve (skating.ts), and sticks go any way they are pushed (stickMove).
  */
 export function quantize8(x: number, y: number, deadzone = 0.35): { x: number; y: number } {
   if (Math.hypot(x, y) < deadzone) return { x: 0, y: 0 };

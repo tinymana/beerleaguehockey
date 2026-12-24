@@ -6,7 +6,6 @@
  * randomness: the same inputs always produce the same state. The Phaser
  * scene only reads this state and draws it.
  */
-import { rotateToward } from '../../core/math';
 import type { SimInput } from './input';
 import { RINK, collideWithBoards, collideWithBox, goalLineY, netBox } from './rink';
 import type { Body, RinkEnd, RinkGeometry } from './rink';
@@ -14,11 +13,11 @@ import { Rng } from '../../core/rng';
 import type { Goalie, SaveKind } from './goalie';
 import { GOALIE, makeGoalie, reboundVelocity, resolveShot, stepGoalie } from './goalie';
 import { AIM, FEEL, ONE_TIMER, SHOOT, TEAM } from './tuning';
-import { AI, faceoffSpot, teamInputs } from './teamAi';
+import { AI, faceoffSpot, roundNet, teamInputs } from './teamAi';
 import type { Role } from './teamAi';
 import { attackDir, attackEnd } from './teamAi';
 import { CONTACT, MATCH, REFEREES, assistsFrom, boxDoor, emptyStats, endZoneDot, faceoffDots, lineupSpot, neutralDot, penaltySeconds } from './match';
-import { quantize8, stickAim } from './input';
+import { stickAim } from './input';
 import type { Foul, MatchState, StopReason } from './match';
 import { NO_INPUT } from './input';
 import { dropSpot, makeReferee, signalReferee, stepReferee } from './referee';
@@ -27,6 +26,7 @@ import { NO_GOALIE_MODS, NO_MODS } from './skaterMods';
 import type { GoalieMods, SkaterMods } from './skaterMods';
 import { LEVELS, ORDINARY_SKILL, SKILL, edgeChance, fanChance, fumbleChance, slipChance } from './skill';
 import type { LevelRules, SkaterSkill, SkillLevel } from './skill';
+import { skate } from './skating';
 import type { Tuning } from './tuning';
 
 export const SIM_DT = 1 / 60;
@@ -45,6 +45,13 @@ export interface Skater extends Body {
   /** 0 attacks the top net, 1 the bottom net. */
   team: 0 | 1;
   role: Role;
+  /** How hard he is turning (radians a second), and whether he is digging in to stop or come about (skating.ts). */
+  turn: number;
+  digging: boolean;
+  /** Computer-controlled skaters only: he is backing up, facing the puck. */
+  aiBack: boolean;
+  /** Computer-controlled skaters only: he is his side's man on the puck. */
+  aiChase: boolean;
   /** Was a direction held on the last step? (For the stride animation.) */
   pushing: boolean;
   /** Button states on the last step, to tell a press from a hold. */
@@ -256,7 +263,7 @@ export class SkatingSim {
       x, y, vx: 0, vy: 0,
       facing: team === 0 ? -Math.PI / 2 : Math.PI / 2,
       hasPuck: false, charge: 0, pickupCooldown: 0, stride: 0,
-      index, team, role, pushing: false, shootHeld: false, passHeld: false, pokeCooldown: 0,
+      index, team, role, turn: 0, digging: false, aiBack: false, aiChase: false, pushing: false, shootHeld: false, passHeld: false, pokeCooldown: 0,
       possessTick: -1000, shotTick: -1000, aiHold: 0, aiSide: 1, aiWait: 0, aiStill: 0, aiDodge: 0, aiCheck: 0,
       out: false, down: 0, lock: 0, checkHeld: false, checkTime: 0, checked: false, checkCooldown: 0, windup: 0, aimX: 0, aimY: 0, toBox: false, mods: NO_MODS,
       skill: ORDINARY_SKILL, fell: 0, wobble: 0, steady: 0, jarred: 0, burst: 0, burstWait: 0,
@@ -334,7 +341,7 @@ export class SkatingSim {
       const dots = faceoffDots(this.rink);
       this.match = {
         phase: 'whistle', period: 1, clock: MATCH.periodSeconds, reason: 'start', dot: dots.centre, timer: 0,
-        sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0], penalties: [], pending: null,
+        stopped: 0, sinceDrop: 0, taker: [0, 5], aiPress: [0, 0], locked: [0, 0], penalties: [], pending: null,
         stats: [emptyStats(), emptyStats()], goals: [], referee: this.matchRng.pick(REFEREES), shootout: null, winner: null,
       };
     }
@@ -550,8 +557,6 @@ export class SkatingSim {
 
   private wobble(s: Skater): void {
     s.wobble = SKILL.wobbleTime;
-    s.vx *= SKILL.wobbleKeeps;
-    s.vy *= SKILL.wobbleKeeps;
     this.events.push({ type: 'wobble', skater: s.index });
   }
 
@@ -608,41 +613,20 @@ export class SkatingSim {
     if (s.lock > 0) s.lock = Math.max(0, s.lock - dt);
     if (helpless) input = NO_INPUT;
     s.pushing = input.moveX !== 0 || input.moveY !== 0;
+    if (s.wobble > 0) {
+      // Fighting for his feet he cannot push, and he loses way over the length of it rather than all at once.
+      const keep = Math.pow(SKILL.wobbleKeeps, dt / SKILL.wobbleTime);
+      s.vx *= keep;
+      s.vy *= keep;
+    }
     if (s.pokeCooldown > 0) s.pokeCooldown = Math.max(0, s.pokeCooldown - dt);
     const ix = input.moveX;
     const iy = input.moveY;
 
-    if (ix !== 0 || iy !== 0) {
-      // Split velocity into the part along the held direction and the
-      // sideways slide. The edges bite: sideways slide is shed over time.
-      let along = s.vx * ix + s.vy * iy;
-      let slideX = s.vx - along * ix;
-      let slideY = s.vy - along * iy;
-      const shed = Math.exp(-t.turnResponse * mods.turn * dt);
-      slideX *= shed;
-      slideY *= shed;
-      // Pushing against travel brakes harder than a normal stride accelerates.
-      along += (along < 0 ? t.deceleration : t.acceleration * mods.accel * push) * dt;
-      s.vx = along * ix + slideX;
-      s.vy = along * iy + slideY;
-      s.facing = rotateToward(s.facing, Math.atan2(iy, ix), FEEL.facingTurnRate * dt);
-    } else {
-      // No direction held: glide.
-      const drag = Math.exp(-t.iceFriction * dt);
-      s.vx *= drag;
-      s.vy *= drag;
-      if (Math.hypot(s.vx, s.vy) < FEEL.restSpeed) {
-        s.vx = 0;
-        s.vy = 0;
-      }
-    }
-
-    const speed = Math.hypot(s.vx, s.vy);
-    if (speed > top) {
-      const k = top / speed;
-      s.vx *= k;
-      s.vy *= k;
-    }
+    skate(s, { x: ix, y: iy, effort: input.effort ?? 1, face: input.face }, {
+      top, push: s.wobble > 0 ? 0 : t.acceleration * mods.accel * push, brake: t.deceleration, steer: t.turnResponse * mods.turn, grip: t.edgeGrip * mods.turn,
+      friction: t.iceFriction, rest: FEEL.restSpeed,
+    }, dt);
 
     const prevX = s.x;
     const prevY = s.y;
@@ -1173,6 +1157,7 @@ export class SkatingSim {
     if (!m) return;
     m.phase = 'whistle';
     m.reason = reason;
+    m.stopped = 0;
     m.dot = dot;
     m.timer = reason === 'goal' ? MATCH.goalPause : reason === 'penalty' ? MATCH.penaltyPause : MATCH.whistlePause;
     for (const s of this.skaters) {
@@ -1197,16 +1182,37 @@ export class SkatingSim {
     events.push({ type: 'whistle', reason });
   }
 
-  /** Both teams to their spots around the dot, the puck in the referee's hand above it. */
-  private lineUpAt(m: MatchState): void {
+  /** Where everybody on the ice stands for the next faceoff. The first of each side in order takes the draw. */
+  private lineupPlaces(m: MatchState): Map<number, { x: number; y: number; draws: boolean }> {
     const order: Role[] = ['C', 'LW', 'RW', 'LD', 'RD'];
+    const places = new Map<number, { x: number; y: number; draws: boolean }>();
     for (const team of [0, 1] as const) {
       const on = this.skaters.filter((s) => s.team === team && !s.out && !s.toBox).sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
-      const taker = on[0];
-      if (!taker) continue;
-      m.taker[team] = taker.index;
-      for (const s of on) {
-        const spot = lineupSpot(this.rink, team, s === taker ? 'C' : s.role, m.dot);
+      on.forEach((s, i) => places.set(s.index, { ...lineupSpot(this.rink, team, i === 0 ? 'C' : s.role, m.dot), draws: i === 0 }));
+    }
+    return places;
+  }
+
+  /** The stick of a man skating to his place: no hurry, easing in, and turning to face the dot. */
+  private toPlace(s: Skater, place: { x: number; y: number }, dot: { x: number; y: number }): SimInput {
+    const at = roundNet(this.rink, s, place.x, place.y);
+    const [dx, dy] = [at.x - s.x, at.y - s.y];
+    const d = Math.hypot(dx, dy);
+    const face = Math.atan2(dot.y - s.y, dot.x - s.x);
+    if (d < 1.5) return { ...NO_INPUT, face };
+    return { moveX: dx / d, moveY: dy / d, effort: Math.min(0.9, 0.07 + d / 78), shoot: false, ...(d < 26 ? { face } : {}) };
+  }
+
+  /** Both teams to their spots around the dot, the puck in the referee's hand above it. */
+  private lineUpAt(m: MatchState): void {
+    m.stopped = 0;
+    const places = this.lineupPlaces(m);
+    for (const team of [0, 1] as const) {
+      for (const s of this.skaters.filter((o) => o.team === team && places.has(o.index))) {
+        const spot = places.get(s.index) as { x: number; y: number; draws: boolean };
+        if (spot.draws) m.taker[team] = s.index;
+        s.turn = 0;
+        s.aiBack = false;
         s.x = spot.x;
         s.y = spot.y;
         s.vx = 0;
@@ -1297,7 +1303,11 @@ export class SkatingSim {
   /** The player has read who scored: get on with the faceoff. */
   skipGoalPause(): void {
     const m = this.match;
-    if (m && m.phase === 'whistle' && m.reason === 'goal' && m.timer > MATCH.goalSkip) m.timer = MATCH.goalSkip;
+    if (m && m.phase === 'whistle' && m.reason === 'goal' && m.timer > 0) {
+      // Nobody hangs about: they are on their way, and the drop waits only a moment for the stragglers.
+      m.timer = MATCH.goalSkip - MATCH.gather;
+      m.stopped = Math.max(m.stopped, MATCH.celebrate + 0.5);
+    }
   }
 
   /** Carry on from an intermission: the next period starts with a faceoff at centre. */
@@ -1339,11 +1349,21 @@ export class SkatingSim {
     const pressed = (input.shoot && !this.shootHeld) || (!!input.pass && !this.passHeld) || (!!input.check && !this.checkHeld);
     if (m.phase === 'whistle') {
       if (m.reason === 'start' && this.tick <= 1) m.timer = 0;
-      // Everyone coasts, except a penalized skater: he skates to the box, and the faceoff waits for him.
+      // Everyone coasts a moment and then skates to his place for the faceoff. A penalized skater goes to the box, and the faceoff waits for him.
       let walking = false;
+      let gathering = false;
+      const since = m.stopped;
+      m.stopped += dt;
+      // The goal that wins it in overtime: nobody lines up for anything.
+      const over = m.reason === 'goal' && m.period === MATCH.periods + 1 && this.score[0] !== this.score[1];
+      const places = over ? new Map<number, { x: number; y: number; draws: boolean }>() : this.lineupPlaces(m);
       for (const s of this.skaters) {
         if (!s.toBox) {
-          this.stepSkater(s, NO_INPUT, dt);
+          const place = places.get(s.index);
+          const wait = m.reason === 'goal' ? (m.goals[m.goals.length - 1]?.team === s.team ? MATCH.celebrate : MATCH.dejected) : MATCH.coast;
+          const go = place && since > wait + (s.index % 5) * 0.09 ? this.toPlace(s, place, m.dot) : NO_INPUT;
+          if (place && !s.out && Math.hypot(place.x - s.x, place.y - s.y) > 7) gathering = true;
+          this.stepSkater(s, go, dt);
           continue;
         }
         const door = boxDoor(this.rink, s.team);
@@ -1356,14 +1376,15 @@ export class SkatingSim {
           continue;
         }
         walking = true;
-        const go = quantize8(door.x - s.x, door.y - s.y, 0);
-        this.stepSkater(s, { moveX: go.x, moveY: go.y, shoot: false }, dt);
+        const far = Math.hypot(door.x - s.x, door.y - s.y) || 1;
+        this.stepSkater(s, { moveX: (door.x - s.x) / far, moveY: (door.y - s.y) / far, effort: Math.min(0.8, 0.25 + far / 90), shoot: false }, dt);
       }
       this.separate();
       if (running && this.runClock(m, dt, events)) return;
       m.timer -= dt;
-      if (m.timer <= 0 && !walking) {
-        if (m.reason === 'goal' && m.period === MATCH.periods + 1 && this.score[0] !== this.score[1]) {
+      const waiting = gathering && m.reason !== 'start' && m.timer > -MATCH.gather;
+      if (m.timer <= 0 && !walking && !waiting) {
+        if (over) {
           // Sudden death: an overtime goal ends the game once its card has been read.
           m.winner = this.score[0] > this.score[1] ? 0 : 1;
           m.phase = 'final';

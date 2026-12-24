@@ -24,10 +24,13 @@ export const CAMERA3D = {
   bottomStop: 104,
   /** Moving in on play near a net: this share closer at the goal line. */
   close: 0.1,
-  follow: 5,
+  /** Seconds the camera takes to catch up. It speeds up and slows down like something with weight, and never jerks. */
+  follow: 0.42,
+  /** And when play is stopped: it strolls over to the next faceoff with everybody else. */
+  stroll: 0.95,
 };
 
-export interface CameraState { x: number; y: number; zoom: number }
+export interface CameraState { x: number; y: number; zoom: number; /** How fast it is moving. */ vx?: number; vy?: number }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
@@ -45,10 +48,21 @@ export function cameraAim(rink: RinkGeometry, puck: { x: number; y: number; vy: 
   };
 }
 
-export function followCamera(at: CameraState, aim: CameraState, dt: number): CameraState {
-  const k = 1 - Math.exp(-CAMERA3D.follow * dt);
+/** A critically damped spring, exact for any length of frame: there as soon as it can be without going past. */
+function settle(at: number, to: number, v: number, dt: number, time: number): [number, number] {
+  const w = 2 / time;
+  const e = Math.exp(-w * dt);
+  const off = at - to;
+  const t = (v + w * off) * dt;
+  return [to + (off + t) * e, (v - w * t) * e];
+}
+
+export function followCamera(at: CameraState, aim: CameraState, dt: number, time = CAMERA3D.follow): CameraState {
+  if (dt <= 0) return at;
   const slow = 1 - Math.exp(-2 * dt);
-  return { x: at.x + (aim.x - at.x) * k, y: at.y + (aim.y - at.y) * k, zoom: at.zoom + (aim.zoom - at.zoom) * slow };
+  const [x, vx] = settle(at.x, aim.x, at.vx ?? 0, dt, time);
+  const [y, vy] = settle(at.y, aim.y, at.vy ?? 0, dt, time);
+  return { x, y, zoom: at.zoom + (aim.zoom - at.zoom) * slow, vx, vy };
 }
 
 /** Width of ice across the middle of a picture of this shape: less in an upright one, more in a wide one, but not in proportion. */
