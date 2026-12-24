@@ -25,6 +25,8 @@ import { dropSpot, makeReferee, signalReferee, stepReferee } from './referee';
 import type { RefereeState } from './referee';
 import { NO_GOALIE_MODS, NO_MODS } from './skaterMods';
 import type { GoalieMods, SkaterMods } from './skaterMods';
+import { LEVELS, ORDINARY_SKILL, SKILL, edgeChance, fanChance, fumbleChance, slipChance } from './skill';
+import type { LevelRules, SkaterSkill, SkillLevel } from './skill';
 import type { Tuning } from './tuning';
 
 export const SIM_DT = 1 / 60;
@@ -78,6 +80,16 @@ export interface Skater extends Body {
   aimY: number;
   /** Penalized and skating to the box. */
   toBox: boolean;
+  /** How well he skates, handles the puck and takes a hit (skill.ts). Only used when the sim has a level. */
+  skill: SkaterSkill;
+  /** How long this fall was at the start, for the animation; seconds left of a wobble; and seconds before he can lose his feet or be in a collision again. */
+  fell: number;
+  wobble: number;
+  steady: number;
+  jarred: number;
+  /** Seconds left of a burst of speed, and before the next one. */
+  burst: number;
+  burstWait: number;
   /** What his ratings do to his skating, shooting, passing and stick (skaterMods.ts). `NO_MODS` plays as the tuning says. */
   mods: SkaterMods;
 }
@@ -104,7 +116,7 @@ export interface ShootingStats {
 }
 
 export type SimEvent =
-  | { type: 'shot'; power: number; kind: ShotKind; team: 0 | 1; oneTimer?: boolean }
+  | { type: 'shot'; power: number; kind: ShotKind; team: 0 | 1; oneTimer?: boolean; fanned?: boolean }
   | { type: 'save'; kind: SaveKind; end: RinkEnd }
   | { type: 'post'; end: RinkEnd }
   | { type: 'crossbar'; end: RinkEnd }
@@ -116,7 +128,11 @@ export type SimEvent =
   | { type: 'whistle'; reason: StopReason }
   | { type: 'drop' }
   | { type: 'draw'; team: 0 | 1 | -1 }
-  | { type: 'hit'; team: 0 | 1; target: number }
+  | { type: 'hit'; team: 0 | 1; target: number; clean?: boolean }
+  | { type: 'fall'; skater: number }
+  | { type: 'wobble'; skater: number }
+  | { type: 'fumble'; skater: number }
+  | { type: 'burst'; skater: number }
   | { type: 'call'; team: 0 | 1; skater: number; foul: Foul }
   | { type: 'penalty'; team: 0 | 1; skater: number; foul: Foul; seconds: number }
   | { type: 'penaltyOver'; team: 0 | 1; skater: number }
@@ -152,6 +168,11 @@ export class SkatingSim {
   private aimRng = new Rng(3).fork('aim');
   /** Stray on shots and passes from the skaters' accuracy ratings. Its own stream: a skater with no ratings never draws from it. */
   private modRng = new Rng(5).fork('ratings');
+  /** Falls, fumbles and collisions. Its own stream, and never drawn from unless the sim has a level. */
+  private skillRng = new Rng(9).fork('skill');
+  /** The league level (Decision 107), or null for the plain skating of the tests and the practice prototype. */
+  level: LevelRules | null = null;
+  private events: SimEvent[] = [];
   puck!: Puck;
   tick = 0;
   goals = 0;
@@ -214,6 +235,17 @@ export class SkatingSim {
     if (s) s.mods = mods ?? NO_MODS;
   }
 
+  /** Play at a league level, or null for none. */
+  setLevel(level: SkillLevel | null): void {
+    this.level = level ? LEVELS[level] : null;
+  }
+
+  /** How well a skater skates. Holds until the teams are set again. */
+  setSkaterSkill(index: number, skill: SkaterSkill): void {
+    const s = this.skaters[index];
+    if (s) s.skill = skill;
+  }
+
   /** The skater the player controls. */
   get skater(): Skater {
     return this.skaters[this.controlled] as Skater;
@@ -227,6 +259,7 @@ export class SkatingSim {
       index, team, role, pushing: false, shootHeld: false, passHeld: false, pokeCooldown: 0,
       possessTick: -1000, shotTick: -1000, aiHold: 0, aiSide: 1, aiWait: 0, aiStill: 0, aiDodge: 0, aiCheck: 0,
       out: false, down: 0, lock: 0, checkHeld: false, checkTime: 0, checked: false, checkCooldown: 0, windup: 0, aimX: 0, aimY: 0, toBox: false, mods: NO_MODS,
+      skill: ORDINARY_SKILL, fell: 0, wobble: 0, steady: 0, jarred: 0, burst: 0, burstWait: 0,
     };
   }
 
@@ -278,6 +311,7 @@ export class SkatingSim {
     this.aiRng = new Rng(7).fork('team-ai');
     this.aimRng = new Rng(3).fork('aim');
     this.modRng = new Rng(5).fork('ratings');
+    this.skillRng = new Rng(this.matchSeed).fork('skill');
     this.puck = { x: centerX, y: centerY, vx: 0, vy: 0, state: 'free', z: 0, vz: 0 };
     this.stats = { shots: 0, goals: 0, saves: 0, posts: 0, crossbars: 0, over: 0, fiveHole: 0, last: '' };
     this.rng = new Rng(1).fork('rebounds');
@@ -357,6 +391,7 @@ export class SkatingSim {
     const events: SimEvent[] = [];
     const dt = SIM_DT;
     this.tick++;
+    this.events = events;
     this.aimHelpNow = input.aimHelp !== false;
 
     const m = this.match;
@@ -382,7 +417,7 @@ export class SkatingSim {
     }
     const inputs = this.teams ? teamInputs(this, input) : [input];
     this.skaters.forEach((s, i) => this.stepSkater(s, inputs[i] ?? input, dt));
-    if (this.teams) this.separate();
+    if (this.teams) this.separate(true);
     // A shot or pass can hand control to another skater: everyone acts on the buttons he was given this step.
     const before = this.skaters.slice();
     if (m) before.forEach((s, i) => this.stepContact(s, inputs[i] ?? input, dt, events));
@@ -436,7 +471,7 @@ export class SkatingSim {
   }
 
   /** Skaters do not skate through each other: overlapping bodies are pushed apart. No checking yet. */
-  private separate(): void {
+  private separate(live = false): void {
     const min = FEEL.skaterRadius * 2;
     for (let i = 0; i < this.skaters.length; i++) {
       for (let j = i + 1; j < this.skaters.length; j++) {
@@ -456,6 +491,7 @@ export class SkatingSim {
         b.y += ny * push;
         // Take out the speed they had toward each other.
         const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+        if (live && this.level && a.team !== b.team && closing > SKILL.collide) this.collide(a, b, nx, ny, closing);
         if (closing > 0) {
           a.vx -= nx * closing * 0.5;
           a.vy -= ny * closing * 0.5;
@@ -466,12 +502,107 @@ export class SkatingSim {
     }
   }
 
+  /** He goes down: whatever he had, he has not got any more. */
+  private goDown(s: Skater, seconds: number): void {
+    s.down = seconds;
+    s.fell = seconds;
+    s.wobble = 0;
+    s.burst = 0;
+    s.steady = seconds + SKILL.again;
+    s.charge = 0;
+    s.aiHold = 0;
+    if (s.hasPuck) this.loosePuck(s);
+  }
+
+  /** The puck comes off a carrier's stick and slides on. */
+  private loosePuck(s: Skater): void {
+    const turn = (this.skillRng.next() - 0.5) * 1.6;
+    s.hasPuck = false;
+    s.charge = 0;
+    s.pickupCooldown = TEAM.strippedCooldown;
+    const p = this.puck;
+    p.state = 'free';
+    p.vx = (s.vx * Math.cos(turn) - s.vy * Math.sin(turn)) * 0.8 + Math.cos(s.facing) * 30;
+    p.vy = (s.vx * Math.sin(turn) + s.vy * Math.cos(turn)) * 0.8 + Math.sin(s.facing) * 30;
+    this.release = null;
+  }
+
+  /** Two opponents run into each other at speed: one of them comes off worse. Hockey, not a foul. */
+  private collide(a: Skater, b: Skater, nx: number, ny: number, closing: number): void {
+    if (!this.level || a.jarred > 0 || b.jarred > 0 || a.down > 0 || b.down > 0) return;
+    a.jarred = b.jarred = SKILL.collideWait;
+    const weight = (s: Skater, into: number): number => into + s.skill.body + (s.burst > 0 ? 50 : 0);
+    const aWins = weight(a, a.vx * nx + a.vy * ny) >= weight(b, -(b.vx * nx + b.vy * ny));
+    const [won, lost] = aWins ? [a, b] : [b, a];
+    const hard = Math.min(1.4, closing / (SKILL.collide * 1.5)) * (won.burst > 0 ? 1.7 : 1) * Math.max(0.4, Math.min(1.8, 1 + (won.skill.body - lost.skill.body) / 50));
+    if (this.skillRng.next() < this.level.jar * hard) {
+      const m = this.match;
+      const had = lost.hasPuck;
+      this.goDown(lost, CONTACT.downTime);
+      if (had && m) m.stats[won.team].takeaways++;
+      if (had) [this.lastTouch, this.chain] = [won.team, []];
+      this.events.push({ type: 'hit', team: won.team, target: lost.index, clean: true });
+      return;
+    }
+    this.wobble(lost);
+    if (lost.hasPuck && this.skillRng.next() < SKILL.jarLoose) this.loosePuck(lost);
+  }
+
+  private wobble(s: Skater): void {
+    s.wobble = SKILL.wobbleTime;
+    s.vx *= SKILL.wobbleKeeps;
+    s.vy *= SKILL.wobbleKeeps;
+    this.events.push({ type: 'wobble', skater: s.index });
+  }
+
+  /** Skating by skill: a hard turn or stop at speed can take his feet from under him, and a learner needs no reason at all. */
+  private keepFeet(s: Skater, ix: number, iy: number, top: number, dt: number): void {
+    if (s.steady > 0) s.steady = Math.max(0, s.steady - dt);
+    if (s.wobble > 0) s.wobble = Math.max(0, s.wobble - dt);
+    if (s.jarred > 0) s.jarred = Math.max(0, s.jarred - dt);
+    const speed = Math.hypot(s.vx, s.vy);
+    if (s.steady > 0 || s.down > 0 || speed < top * SKILL.hardSpeed) return;
+    const mine = !this.demo && s.index === this.controlled ? SKILL.yours : 1;
+    let chance = edgeChance(s.skill.feet) * dt;
+    if ((ix !== 0 || iy !== 0) && (s.vx * ix + s.vy * iy) / speed < SKILL.hardTurn) {
+      chance = slipChance(s.skill.feet);
+      // One hard turn, one chance to lose it.
+      s.steady = 0.5;
+    }
+    if (chance <= 0) return;
+    const roll = this.skillRng.next() / mine;
+    if (roll < chance) {
+      this.goDown(s, this.skillRng.range(SKILL.downTime[0], SKILL.downTime[1]));
+      this.events.push({ type: 'fall', skater: s.index });
+    } else if (roll < chance * (1 + SKILL.wobble)) {
+      this.wobble(s);
+      s.steady = SKILL.again * 0.5;
+    }
+  }
+
+  /** The contact button, held, is a burst of speed; with the puck a press is enough. */
+  private burst(s: Skater, input: SimInput, dt: number): void {
+    if (s.burst > 0) s.burst = Math.max(0, s.burst - dt);
+    if (s.burstWait > 0) s.burstWait = Math.max(0, s.burstWait - dt);
+    if (!input.check || s.burstWait > 0 || s.down > 0) return;
+    if (s.hasPuck ? s.checkHeld : s.checkTime < CONTACT.bumpAfter) return;
+    s.burst = SKILL.burstTime;
+    s.burstWait = SKILL.burstWait;
+    this.events.push({ type: 'burst', skater: s.index });
+  }
+
   private stepSkater(s: Skater, input: SimInput, dt: number): void {
     const t = this.tuning;
     const mods = s.mods;
     if (s.out) return;
+    const level = this.match?.phase === 'play' ? this.level : null;
+    if (level) this.burst(s, input, dt);
+    const fast = (this.level?.pace ?? 1) * (s.burst > 0 ? SKILL.burstSpeed : 1) * (level && s.hasPuck ? SKILL.carry : 1);
+    const push = (this.level?.pace ?? 1) * (s.burst > 0 ? SKILL.burstPush : 1);
+    const top = t.maxSpeed * mods.speed * fast;
     if (s.checkCooldown > 0) s.checkCooldown = Math.max(0, s.checkCooldown - dt);
     // Knocked down or flat-footed: he cannot push, he only slides.
+    if (level) this.keepFeet(s, input.moveX, input.moveY, top, dt);
     const helpless = s.down > 0 || s.lock > 0;
     if (s.down > 0) s.down = Math.max(0, s.down - dt);
     if (s.lock > 0) s.lock = Math.max(0, s.lock - dt);
@@ -491,7 +622,7 @@ export class SkatingSim {
       slideX *= shed;
       slideY *= shed;
       // Pushing against travel brakes harder than a normal stride accelerates.
-      along += (along < 0 ? t.deceleration : t.acceleration * mods.accel) * dt;
+      along += (along < 0 ? t.deceleration : t.acceleration * mods.accel * push) * dt;
       s.vx = along * ix + slideX;
       s.vy = along * iy + slideY;
       s.facing = rotateToward(s.facing, Math.atan2(iy, ix), FEEL.facingTurnRate * dt);
@@ -507,7 +638,6 @@ export class SkatingSim {
     }
 
     const speed = Math.hypot(s.vx, s.vy);
-    const top = t.maxSpeed * mods.speed;
     if (speed > top) {
       const k = top / speed;
       s.vx *= k;
@@ -672,7 +802,9 @@ export class SkatingSim {
     p.y = this.bladeY(s);
     // His shot: harder or softer with his power rating, and it strays a little from his aim with his accuracy.
     const slap = power >= SHOOT.slapThreshold;
-    const speed = t.shotVelocity * factor * boost * (slap ? s.mods.slapPower : s.mods.wristPower);
+    let speed = t.shotVelocity * factor * boost * (slap ? s.mods.slapPower : s.mods.wristPower);
+    const fanned = this.level !== null && this.skillRng.next() < fanChance(s.skill.hands) * (slap ? 1.6 : 1) * (oneTimer ? 1.5 : 1);
+    if (fanned) speed *= SKILL.fanPower;
     const error = slap ? s.mods.slapError : s.mods.wristError;
     if (error > 0) {
       const turn = (this.modRng.next() * 2 - 1) * error;
@@ -705,7 +837,7 @@ export class SkatingSim {
     s.pickupCooldown = FEEL.pickupCooldown;
     s.shotTick = this.tick;
     this.passTarget = -1;
-    events.push(oneTimer ? { type: 'shot', power, kind, team: s.team, oneTimer: true } : { type: 'shot', power, kind, team: s.team });
+    events.push({ type: 'shot', power, kind, team: s.team, ...(oneTimer ? { oneTimer: true } : {}), ...(fanned ? { fanned: true } : {}) });
     if (this.match) {
       this.match.stats[s.team].shots++;
       this.release = { team: s.team, x: s.x, y: s.y };
@@ -968,6 +1100,18 @@ export class SkatingSim {
       this.oneTime(taker, events);
       return;
     }
+    // Hands: a hard pass can come straight off a poor stick.
+    if (taker && this.level && p.z <= TEAM.pickupHeight) {
+      const rel = Math.hypot(p.vx - taker.vx, p.vy - taker.vy);
+      if (rel > 140 && this.skillRng.next() < fumbleChance(taker.skill.hands) * Math.min(1.5, rel / 300)) {
+        const turn = (this.skillRng.next() - 0.5) * 2.4;
+        const [vx, vy] = [p.vx * 0.35, p.vy * 0.35];
+        [p.vx, p.vy] = [vx * Math.cos(turn) - vy * Math.sin(turn) + taker.vx * 0.4, vx * Math.sin(turn) + vy * Math.cos(turn) + taker.vy * 0.4];
+        taker.pickupCooldown = 0.4;
+        events.push({ type: 'fumble', skater: taker.index });
+        return;
+      }
+    }
     if (taker && (!this.teams || p.z <= TEAM.pickupHeight)) {
       p.state = 'carried';
       p.z = 0;
@@ -1073,6 +1217,7 @@ export class SkatingSim {
         s.facing = Math.atan2(m.dot.y - s.y, m.dot.x - s.x);
         s.down = 0;
         s.lock = 0;
+        [s.wobble, s.steady, s.jarred, s.burst, s.burstWait] = [0, 0, 0, 0, 0];
         s.pickupCooldown = 0;
         s.aiStill = 0;
         s.aiDodge = 0;
@@ -1469,6 +1614,8 @@ export class SkatingSim {
     const dy = o.y - s.y;
     const len = Math.hypot(dx, dy) || 1;
     o.down = CONTACT.downTime;
+    o.fell = CONTACT.downTime;
+    o.burst = 0;
     o.vx = (dx / len) * CONTACT.hitSpeed;
     o.vy = (dy / len) * CONTACT.hitSpeed;
     o.charge = 0;
@@ -1496,7 +1643,7 @@ export class SkatingSim {
     if (this.boxed(s.team) >= MATCH.maxBoxed) return;
     // One call at a time: while his arm is up for one foul he is not looking for another.
     if (m.pending) return;
-    const chance = Math.min(1, m.referee.calls[kind] * (fromBehind ? CONTACT.fromBehind : 1));
+    const chance = Math.min(1, m.referee.calls[kind] * (fromBehind ? CONTACT.fromBehind : 1) * (kind === 'roughing' || kind === 'boarding' ? (this.level?.bodyCalls ?? 1) : 1));
     if (this.matchRng.next() >= chance) return;
     // He saw it. His arm goes up, play carries on for a beat, then the whistle.
     m.pending = { skater: s.index, team: s.team, foul: kind, timer: MATCH.callBeat };

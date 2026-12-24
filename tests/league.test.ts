@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { historyLines, leagueLine, retiredLine, stageTitle } from '../src/app/seasonGame';
+import { historyLines, leagueLine, pickLines, prospectLine, prospectStrengths, retiredLine, rosterLines, stageTitle } from '../src/app/seasonGame';
 import { startingArchetypesFor } from '../src/dynasty/archetypes';
 import { confirmDraft, currentRatings, emptyDraft, emptyStore } from '../src/dynasty/createdPlayer';
 import type { CreatedPlayer } from '../src/dynasty/createdPlayer';
+import { isTaken, onTheClock, openPlaces } from '../src/dynasty/draft';
+import type { Prospect } from '../src/dynasty/draft';
 import { overall } from '../src/dynasty/development';
 import { INFLUENCES } from '../src/dynasty/influences';
 import { playStylesFor } from '../src/dynasty/playStyles';
-import { AGING, ORDINARY_AGING, SEASON, SEASON_VERSION, agePace, agingFor, bankSeason, champion, createdPlace, newSeason, nextSeason, nextUserGame, offSeasonDecline, parseSeason, ratingsNow, recordResult, seasonStage, serializeSeason, simulateGame, standings, summarize } from '../src/dynasty/season';
+import { AGING, ORDINARY_AGING, SEASON, SEASON_VERSION, agePace, agingFor, bankSeason, champion, createdPlace, draftPick, finishDraft, makeSchedule, newSeason, nextSeason, nextUserGame, offSeasonDecline, parseSeason, ratingsNow, recordResult, seasonStage, serializeSeason, settle, simulateGame, standings, summarize } from '../src/dynasty/season';
 import type { SeasonState } from '../src/dynasty/season';
 import { GOALIE, makeGoalie, reachShare, resolveShot, stepGoalie } from '../src/match/sim/goalie';
 import { RINK } from '../src/match/sim/rink';
@@ -26,7 +28,7 @@ function created(): CreatedPlayer {
 }
 
 function simToEnd(state: SeasonState): SeasonState {
-  let s = state;
+  let s = finishDraft(state);
   for (let i = 0; i < 40; i++) {
     const game = nextUserGame(s);
     if (!game) break;
@@ -143,11 +145,11 @@ describe('a league that carries over (Decision 104)', () => {
     const first = newSeason(42, null);
     expect(nextSeason(first, null)).toBe(first);
     const done = simToEnd(first);
-    const second = nextSeason(done, null);
+    const second = finishDraft(nextSeason(done, null));
     expect(second.number).toBe(2);
     expect(second.seed).not.toBe(done.seed);
     expect(seasonStage(second)).toBe('regular');
-    expect(second.games.length).toBe(45);
+    expect(second.games.length).toBe(90);
     expect(second.games.every((g) => g.result === null)).toBe(true);
     expect(standings(second).every((r) => r.played === 0)).toBe(true);
     for (const [t, team] of second.teams.entries()) {
@@ -155,7 +157,8 @@ describe('a league that carries over (Decision 104)', () => {
         const before = done.teams[t]?.players[i];
         if (!before) throw new Error('missing player');
         expect(p.number).toBe(before.number);
-        if (before.age + 1 >= SEASON.retireAge) continue;
+        // Someone new from the draft, for a man who retired or was let go.
+        if (second.draft?.picks.some((d) => d.team === t && d.place === i)) continue;
         expect([p.first, p.last, p.face]).toEqual([before.first, before.last, before.face]);
         expect(p.age).toBe(before.age + 1);
         // He starts from what last season made of him, less what age took.
@@ -167,7 +170,7 @@ describe('a league that carries over (Decision 104)', () => {
     expect(second.history[0]).toEqual({ ...summarize(done), retired: second.history[0]?.retired });
     expect(second.history[0]).toMatchObject({ number: 1, seed: 42, champion: champion(done) });
     expect(second.history[0]?.order.length).toBe(10);
-    expect(stageTitle(second)).toBe('Season 2  Round 1 of 9');
+    expect(stageTitle(second)).toBe('Season 2  Round 1 of 18');
   });
 
   it('rivals grow or decline: over five seasons the young rise, the old fall, and the league keeps a history of all of it', () => {
@@ -177,16 +180,20 @@ describe('a league that carries over (Decision 104)', () => {
     expect(young.length).toBeGreaterThan(0);
     expect(old.length).toBeGreaterThan(0);
     const level = (state: SeasonState, who: { team: number; place: number }[]): number => who.reduce((n, p) => n + overall(state.teams[p.team]?.players[p.place]?.ratings ?? {}), 0) / who.length;
-    const [youngBefore, oldBefore] = [level(s, young), level(s, old)];
+    const start = s;
+    const youngBefore = level(s, young);
     for (let year = 1; year <= 5; year++) s = nextSeason(simToEnd(s), null);
     expect(s.number).toBe(6);
     expect(s.history.map((h) => h.number)).toEqual([1, 2, 3, 4, 5]);
     expect(level(s, young)).toBeGreaterThan(youngBefore + 3);
-    expect(level(s, old)).toBeLessThan(oldBefore);
+    // The old hands who are still there (some retired, some were let go for a rookie) are not what they were.
+    const stayed = old.filter((p) => s.teams[p.team]?.players[p.place]?.last === start.teams[p.team]?.players[p.place]?.last);
+    expect(stayed.length).toBeGreaterThan(0);
+    expect(level(s, stayed)).toBeLessThan(level(start, stayed));
     // The words for the screen fit the right-hand column.
     const lines = historyLines(s, 3);
     expect(lines.length).toBe(3);
-    expect(lines[0]).toMatch(/^S5 \w+ won\. You \d(st|nd|rd|th) \d+-\d+-\d+$/);
+    expect(lines[0]).toMatch(/^S5 \w+ won\. You \d+(st|nd|rd|th) \d+-\d+-\d+$/);
     for (const text of [...lines, leagueLine(s)]) expect(text.length * 6).toBeLessThanOrEqual(206);
   });
 
@@ -216,41 +223,78 @@ describe('a league that carries over (Decision 104)', () => {
     expect(bankSeason(twice, simToEnd(second))).toBe(twice);
   });
 
-  it('retirement and rookies (Decision 105): at 50 a player is done; a rookie of 19 to 22 takes his number, raw but with room to grow', () => {
+  it('retirement and the draft (Decision 106): places left at 50 are filled by draft picks, worst team first, and nobody plays until it is done', () => {
     let s = newSeason(42, null);
     let seen = 0;
     for (let year = 1; year <= 8; year++) {
       const done = simToEnd(s);
-      const next = nextSeason(done, null);
-      const gone = next.history[next.history.length - 1]?.retired ?? [];
-      for (const [t, team] of next.teams.entries()) {
-        for (const [i, p] of team.players.entries()) {
-          const before = done.teams[t]?.players[i];
-          if (!before) throw new Error('missing player');
-          expect(p.age).toBeLessThan(SEASON.retireAge);
-          if (before.age + 1 < SEASON.retireAge) continue;
-          seen++;
-          // A new man in the same sweater.
-          expect(p.number).toBe(before.number);
-          expect(`${p.first} ${p.last}`).not.toBe(`${before.first} ${before.last}`);
-          expect(p.age >= SEASON.rookieAges[0] && p.age <= SEASON.rookieAges[1]).toBe(true);
-          expect(Object.keys(p.ratings).sort()).toEqual(Object.keys(before.ratings).sort());
-          for (const key of Object.keys(p.ratings) as (keyof typeof p.ratings)[]) {
-            const room = (p.potential[key] ?? 0) - (p.ratings[key] ?? 0);
-            expect(room >= SEASON.rookieHeadroom[0] && room <= SEASON.rookieHeadroom[1]).toBe(true);
-          }
-          expect(gone.some((g) => g.team === t && g.age === before.age && g.rookie.endsWith(p.last))).toBe(true);
-        }
+      const summer = nextSeason(done, null);
+      const d = summer.draft;
+      if (!d) throw new Error('no draft');
+      const gone = summer.history[summer.history.length - 1]?.retired ?? [];
+      // Worst first, and a team with two holes picks twice.
+      expect(d.order.slice(0, 10)).toEqual([...(summer.history[summer.history.length - 1]?.order ?? [])].reverse());
+      for (const g of gone) expect(d.order.filter((t) => t === g.team).length).toBeGreaterThanOrEqual(gone.filter((x) => x.team === g.team).length);
+      // It is the player's turn: no game until he has picked.
+      expect(onTheClock(d)).toBe(summer.userTeam);
+      expect(nextUserGame(summer)).toBe(null);
+      expect(settle(summer)).toBe(summer);
+      const next = finishDraft(summer);
+      expect(next.draft && next.draft.picks.length === next.draft.order.length && next.draft.vacancies.length === 0).toBe(true);
+      expect(nextUserGame(next)).not.toBe(null);
+      for (const pick of next.draft?.picks ?? []) {
+        if (pick.prospect === null || pick.place === null) continue;
+        const man = next.teams[pick.team]?.players[pick.place];
+        const before = done.teams[pick.team]?.players[pick.place];
+        expect(man?.last).toBe(next.draft?.prospects[pick.prospect]?.player.last);
+        expect(man?.number).toBe(before?.number);
+        expect(Object.keys(man?.ratings ?? {}).sort()).toEqual(Object.keys(before?.ratings ?? {}).sort());
       }
-      // Nobody shares a name after the newcomers arrive.
+      seen += gone.length;
       const names = next.teams.flatMap((t) => t.players.map((p) => `${p.first} ${p.last}`));
       expect(new Set(names).size).toBe(names.length);
-      expect(nextSeason(done, null)).toEqual(next);
+      expect(next.teams.every((t) => t.players.every((p) => p.age < SEASON.retireAge && new Set(t.players.map((x) => x.number)).size === 6))).toBe(true);
+      expect(finishDraft(nextSeason(done, null))).toEqual(next);
       s = next;
     }
-    // League players start aged up to 46: within eight seasons some have retired.
     expect(seen).toBeGreaterThan(0);
     expect(retiredLine(s).length * 6).toBeLessThanOrEqual(206);
+  });
+
+  it('the player drafts for his team: a legal pick joins at the place he chose; a taken prospect, a wrong place or the created player is refused', () => {
+    const summer = nextSeason(simToEnd(newSeason(42, created())), created());
+    const d = summer.draft;
+    const team = summer.teams[summer.userTeam];
+    if (!d || !team) throw new Error('no draft');
+    const free = d.prospects.findIndex((p, i) => p.position === 'F' && !isTaken(d, i) && openPlaces(d, team, i).length > 0);
+    // The created forward is never one of the men let go.
+    expect(openPlaces(d, team, free).some((place) => team.players[place]?.createdId !== undefined)).toBe(false);
+    const place = openPlaces(d, team, free)[0] as number;
+    expect(draftPick(summer, { prospect: free, place: 5 })).toBe(summer);
+    const taken = d.picks.find((p) => p.prospect !== null)?.prospect;
+    if (taken !== undefined && taken !== null) expect(draftPick(summer, { prospect: taken, place })).toBe(summer);
+    const after = draftPick(summer, { prospect: free, place });
+    expect(after.teams[after.userTeam]?.players[place]?.last).toBe(d.prospects[free]?.player.last);
+    // A half-finished draft saves and loads; a damaged one is refused.
+    expect(parseSeason(serializeSeason(summer))).toEqual(summer);
+    expect(() => parseSeason(JSON.stringify({ ...summer, draft: { prospects: 3 } }))).toThrow(/draft/);
+    // The words fit: 6 px a letter, the left column 264 px and the draft's right column 180.
+    d.prospects.forEach((p) => expect((prospectLine(p).length + 2) * 6).toBeLessThanOrEqual(264));
+    for (const text of [...rosterLines(after, after.userTeam), ...pickLines(after, 8), ...prospectStrengths(d.prospects[0] as Prospect, 4)]) expect(text.length * 6).toBeLessThanOrEqual(180);
+  });
+
+  it('a version 3 league in the middle of its nine-game season is brought up to date and plays on, with six in the playoffs', () => {
+    const old = newSeason(42, null);
+    const v3 = JSON.parse(serializeSeason({ ...old, games: makeSchedule(10, 1).map((g, i) => ({ ...g, id: i + 1, stage: 'regular' as const, result: null })) })) as Record<string, unknown>;
+    v3.version = 3;
+    delete v3.draft;
+    const read = parseSeason(JSON.stringify(v3));
+    expect(read.version).toBe(SEASON_VERSION);
+    expect(read.draft).toBe(null);
+    const done = simToEnd(read);
+    expect(seasonStage(done)).toBe('complete');
+    expect(done.games.filter((g) => g.stage === 'regular').length).toBe(45);
+    expect(done.games.filter((g) => g.stage === 'quarterfinal').length).toBe(2);
   });
 
   it('a league saves and loads whole across seasons, and a version 2 save is brought up to date', () => {

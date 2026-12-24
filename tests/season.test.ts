@@ -31,19 +31,19 @@ function playOut(state: SeasonState, win: (round: number) => boolean): SeasonSta
 }
 
 describe('season mode (Decision 102)', () => {
-  it('the schedule: ten teams, every team plays once a round and meets every other team once, nine games each', () => {
+  it('the schedule: ten teams, every team plays once a round and meets every other team once, home and away, eighteen games each', () => {
     const games = makeSchedule(10);
-    expect(regularRounds(10)).toBe(9);
-    expect(games.length).toBe(45);
-    for (let round = 1; round <= 9; round++) {
+    expect(regularRounds(10)).toBe(18);
+    expect(games.length).toBe(90);
+    for (let round = 1; round <= 18; round++) {
       const teams = games.filter((g) => g.round === round).flatMap((g) => [g.home, g.away]);
       expect(teams.sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
     for (let a = 0; a < 10; a++) {
-      // Four or five at home, never a lopsided season.
+      // Nine at home, nine away.
       const home = games.filter((g) => g.home === a).length;
-      expect(home === 4 || home === 5).toBe(true);
-      for (let b = a + 1; b < 10; b++) expect(games.filter((g) => (g.home === a && g.away === b) || (g.home === b && g.away === a)).length).toBe(1);
+      expect(home).toBe(9);
+      for (let b = a + 1; b < 10; b++) expect(games.filter((g) => (g.home === a && g.away === b) || (g.home === b && g.away === a)).length).toBe(2);
     }
   });
 
@@ -115,18 +115,22 @@ describe('season mode (Decision 102)', () => {
     expect(recordResult(s, id, so).problems).toEqual([]);
   });
 
-  it('a whole season: nine rounds, standings that add up, an overtime loss worth a point, then semifinals, a final and a champion', () => {
+  it('a whole season: eighteen rounds, standings that add up, an overtime loss worth a point, then the top six play off to a champion (Decision 106)', () => {
     const s = playOut(newSeason(42, null), () => true);
     expect(seasonStage(s)).toBe('complete');
     const table = standings(s);
-    expect(table.every((r) => r.played === 9)).toBe(true);
+    expect(table.every((r) => r.played === 18)).toBe(true);
     expect(table[0]?.team).toBe(s.userTeam);
-    expect(table.reduce((n, r) => n + r.wins, 0)).toBe(45);
+    expect(table.reduce((n, r) => n + r.wins, 0)).toBe(90);
     expect(table.reduce((n, r) => n + r.goalsFor, 0)).toBe(table.reduce((n, r) => n + r.goalsAgainst, 0));
     for (const r of table) expect(r.points).toBe(r.wins * 2 + r.overtimeLosses);
     for (let i = 1; i < table.length; i++) expect((table[i - 1]?.points ?? 0) >= (table[i]?.points ?? 0)).toBe(true);
+    // Third hosts sixth and fourth hosts fifth; first and second wait. First then gets the lower seed left.
+    const first = s.games.filter((g) => g.stage === 'quarterfinal');
+    expect(first.map((g) => [g.home, g.away])).toEqual([[table[2]?.team, table[5]?.team], [table[3]?.team, table[4]?.team]]);
+    const through = first.map((g) => ((g.result?.home ?? 0) > (g.result?.away ?? 0) ? g.home : g.away)).sort((a, b) => table.findIndex((r) => r.team === a) - table.findIndex((r) => r.team === b));
     const semis = s.games.filter((g) => g.stage === 'semifinal');
-    expect(semis.map((g) => [g.home, g.away])).toEqual([[table[0]?.team, table[3]?.team], [table[1]?.team, table[2]?.team]]);
+    expect(semis.map((g) => [g.home, g.away])).toEqual([[table[0]?.team, through[1]], [table[1]?.team, through[0]]]);
     expect(s.games.filter((g) => g.stage === 'final').length).toBe(1);
     // He won every game he played, so he is champion.
     expect(champion(s)).toBe(s.userTeam);
@@ -138,7 +142,7 @@ describe('season mode (Decision 102)', () => {
   it('a team that misses the playoffs watches them: the rest is simulated to a champion', () => {
     const s = playOut(newSeason(42, null), () => false);
     expect(seasonStage(s)).toBe('complete');
-    expect(standings(s).findIndex((r) => r.team === s.userTeam)).toBeGreaterThanOrEqual(4);
+    expect(standings(s).findIndex((r) => r.team === s.userTeam)).toBeGreaterThanOrEqual(6);
     expect(champion(s)).not.toBe(s.userTeam);
     expect(champion(s)).not.toBe(null);
     expect(settle(s)).toBe(s);

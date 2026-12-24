@@ -2,6 +2,42 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.25.0 - 2026-12-24 - The 2.5D rink, skill levels, and a real draft
+
+309 tests. Decisions 106 to 110.
+
+### Added
+- **2.5D rink (Decision 108).** 3D players, goalies, referee, boards, glass, benches, bleachers and crowd behind a 16-bit style camera, drawn from the same simulation. Numbers on backs, reflections, skate marks, snow, goal lamp, celebrations, players sitting in the penalty box. New scorebug, player plate with a burst meter, and an arrow at the edge of the picture when your skater is out of it. The picture fills the window, and loses sharpness before it loses speed on a slow machine. Options, Rink view, Classic brings back the overhead rink.
+- **Skill levels (Decision 107).** Bronze, Silver, Gold in Options for Pick-Up. Each skater's own ratings decide whether he falls, wobbles, fumbles a pass or fans on a shot. Skating into an opponent at speed can put him down, and is not a foul. **C with the puck is a burst of speed**; held without it, a burst into a check. In Bronze every side has a beginner and a ringer, and gear that does not match; Gold is even, in full kit.
+- **Ice machine and gate (Decision 110)** between periods, in the 2.5D rink.
+- **Sound (Decision 109):** skates, shots, posts, boards, hits, whistle, horn, crowd, organ, menu. All made in code.
+- **League (Decision 106):** 18 games, top six, first-round byes, and a rookie draft where you pick for your team.
+
+### Changed
+- Save and post messages are a small line at the top of the picture during a game, not a banner over the play.
+- A game against the computer in Silver or in a season now has falls, fumbles and bursts in it.
+
+### Measured (computer against computer, 12 games each, mean a game)
+| Level | Goals | Shots | Falls | Fumbles | Big collisions |
+| --- | --- | --- | --- | --- | --- |
+| Bronze | 6.3 | 65 | 84 | 21 | 8 |
+| Silver | 8.1 | 78 | 16 | 15 | 5 |
+| Gold | 10.5 | 97 | 2 | 3 | 23 |
+| Season league | 8.7 | 82 | 16 | 15 | 5 |
+
+- Pick-Up goalies move with the level (bronze -26, silver -4, gold +40 rating points); season goalies are untouched.
+- League over 22 simulated seasons with the draft: mean rating 29.9 rising to about 33.5; average age 30 to 35.
+
+### Saves
+- Season save version 4; versions 1 to 3 are brought up to date (tested). A league in progress keeps the schedule it has and gets top six and the draft from there.
+
+### Known issues
+- Not tried on a real phone, a real gamepad or a real graphics card: checked only in a browser drawing in software. Phones get a lighter picture (no reflections or cast shadows, fewer fans).
+- Held upright, a phone still shows a small wide picture with empty space under it.
+- Sounds were checked for errors, not listened to.
+- Shooting practice has no level: no falls and no burst.
+- The ice machine and its gate are only in the 2.5D rink.
+
 ## 0.24.0 - 2026-11-28 - Ten teams, retirement at 50, rookies, and your own player ages
 
 297 tests. Creative director: retire at 50 with rookies of 19 to 22; your own player ages "depending on DNA"; goalie spread stays, "let's test"; "10 teams per league" (Decision 105).

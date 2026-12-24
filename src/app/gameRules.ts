@@ -4,6 +4,7 @@
  * The choices offered are for trying things out: none of them is approved balance.
  */
 import { MATCH } from '../match/sim/match';
+import { LEVELS, SKILL_LEVELS } from '../match/sim/skill';
 
 export interface GameRules {
   periodSeconds: number;
@@ -13,12 +14,17 @@ export interface GameRules {
   /** 0 is no overtime: a tie goes straight to the shootout. */
   overtimeSeconds: number;
   overtimeSkaters: number;
+  /** Bronze, silver or gold (an index into SKILL_LEVELS): how well everyone in a Pick-Up game skates, and how rough it gets. */
+  level: number;
+  /** The 2.5D rink, or the overhead one from the supplied art. For every game, not only Pick-Up. */
+  view3d: boolean;
+  sound: boolean;
 }
 
 export type RuleKey = keyof GameRules;
 
 /** What a new player gets: the creative director's rulings (Decisions 86, 95). */
-export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3 };
+export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, sound: true };
 
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const onOff = (v: number | boolean): string => (v ? 'On' : 'Off');
@@ -32,12 +38,15 @@ export interface RuleRow {
 }
 
 export const RULE_ROWS: readonly RuleRow[] = [
+  { key: 'level', label: 'Skill level', choices: [0, 1, 2], show: (v) => LEVELS[SKILL_LEVELS[Number(v)] ?? 'silver'].label },
   { key: 'periodSeconds', label: 'Period length', choices: [60, 120, 180, 300], show: (v) => clock(Number(v)) },
   { key: 'icing', label: 'Icing', choices: [true, false], show: onOff },
   { key: 'offside', label: 'Offside', choices: [true, false], show: onOff },
   { key: 'penalties', label: 'Penalties', choices: [true, false], show: onOff },
   { key: 'overtimeSeconds', label: 'Overtime', choices: [0, 60, 120, 180], show: (v) => (v ? clock(Number(v)) : 'Off') },
   { key: 'overtimeSkaters', label: 'Overtime skaters', choices: [3, 4, 5], show: (v) => `${v} on ${v}` },
+  { key: 'view3d', label: 'Rink view', choices: [true, false], show: (v) => (v ? '2.5D' : 'Classic') },
+  { key: 'sound', label: 'Sound', choices: [true, false], show: onOff },
 ];
 
 /** The next (or previous) choice for one rule, wrapping round. A value that is not on the list starts from the default. */

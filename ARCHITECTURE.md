@@ -275,3 +275,7 @@ The biggest risk is arcade feel, which no document can settle, so it is tackled 
 - **Interface kit:** the batch 16.11 atlas is copied unchanged by `scripts/art/ingest_ui.py`; frames and nine-slice insets come from its manifest.
 - **Created players** (`src/dynasty/createdPlayer.ts`, pure): a draft (choices only) and confirmed players (DNA rolled once). Versioned; a damaged confirmed player makes the read fail rather than vanish. `src/app/createdPlayerStore.ts` keeps it in local storage and sets a damaged save aside.
 - **Wider influence registry:** `src/dynasty/data/influencesExtended.ts` is one packed string, parsed on first use.
+
+## 2.5D view (v0.25.0)
+
+`src/match/view3d/` is a second view of the same simulation, beside `src/match/view/`. `SkatingScene` steps the sim, then hands `Rink3D` the state to draw (`frame`) and the events that happened (`events`); `toScreen` gives back where a spot on the ice is in the picture, for tags and the arrow. It obeys the same boundaries: it may import `core` and `match/sim`, never `app` or `dynasty`. three.js is used only here. The drawing size follows the window and drops by a quarter after a slow spell (`Sharpness` in `src/app/rinkCanvas.ts`).

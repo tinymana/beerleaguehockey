@@ -7,7 +7,7 @@ import { DEVELOPMENT, biggestGains, develop, effort, fasterFor, overall } from '
 import { INFLUENCES } from '../src/dynasty/influences';
 import { withCreatedPlayer, makePickupRoster } from '../src/dynasty/pickupRoster';
 import { playStylesFor } from '../src/dynasty/playStyles';
-import { SEASON_VERSION, bankSeason, createdPlace, newSeason, nextUserGame, parseSeason, playerLine, ratingsNow, recordResult, seasonStage, seededPotential, serializeSeason, simulateGame } from '../src/dynasty/season';
+import { SEASON_VERSION, bankSeason, createdPlace, finishDraft, newSeason, nextUserGame, parseSeason, playerLine, ratingsNow, recordResult, seasonStage, seededPotential, serializeSeason, simulateGame } from '../src/dynasty/season';
 import type { SeasonState } from '../src/dynasty/season';
 
 function created(position: 'forward' | 'goalie' = 'forward'): CreatedPlayer {
@@ -22,7 +22,7 @@ function created(position: 'forward' | 'goalie' = 'forward'): CreatedPlayer {
 }
 
 function simToEnd(state: SeasonState): SeasonState {
-  let s = state;
+  let s = finishDraft(state);
   for (let i = 0; i < 40; i++) {
     const game = nextUserGame(s);
     if (!game) break;

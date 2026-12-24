@@ -13,6 +13,7 @@ import { CONTACT } from './match';
 import type { SimInput } from './input';
 import { goalLineY } from './rink';
 import type { RinkEnd, RinkGeometry } from './rink';
+import type { LevelRules } from './skill';
 
 export type Role = 'C' | 'LW' | 'RW' | 'LD' | 'RD';
 
@@ -86,6 +87,8 @@ export interface TeamView {
   drawDelay: [number, number];
   /** Every skater is the computer's: nobody is treated as the player's. For tests and measurements. */
   demo: boolean;
+  /** The league level, or null: it sets how rough, how quick and how well-drilled the computer is (skill.ts). */
+  level: LevelRules | null;
   /** A full game: the computer uses the contact button, and attackers stay onside. */
   contact: boolean;
   offside: boolean;
@@ -217,14 +220,19 @@ export function teamInputs(v: TeamView, human: SimInput): SimInput[] {
       const by = s.y + Math.sin(s.facing) * 8;
       const reach = Math.min(Math.hypot(puck.x - bx, puck.y - by), Math.hypot(puck.x - s.x, puck.y - s.y));
       if (reach <= CONTACT.reach * 0.8 && s.aiWait === 0) {
-        s.aiWait = AI.checkWait[0] + v.aiRng.int(AI.checkWait[1]);
+        const wait = v.level?.checkWait ?? AI.checkWait;
+        s.aiWait = wait[0] + v.aiRng.int(wait[1]);
         // Now and then he does not let go, and it becomes a hit.
-        if (v.aiRng.next() < AI.rough) s.aiCheck = Math.ceil(CONTACT.checkAfter * 60) + 6;
+        if (v.aiRng.next() < (v.level?.rough ?? AI.rough)) s.aiCheck = Math.ceil(CONTACT.checkAfter * 60) + 6;
         return { ...move, shoot: false, check: true };
       }
       return { ...move, shoot: false };
     }
     const spot = formationSpot(rink, s, puck, possession, v.offside);
+    // Beginners forget where they are meant to be and go where the puck is; the defence a little less.
+    const pull = (v.level?.swarm ?? 0) * (s.role === 'LD' || s.role === 'RD' ? 0.5 : 1);
+    const early = v.offside && possession === s.team && (puck.y - rink.centerY) * attackDir(s.team) < rink.blueLineOffset;
+    if (pull > 0 && !early) [spot.x, spot.y] = [spot.x + (puck.x - spot.x) * pull, spot.y + (puck.y - spot.y) * pull];
     return { ...toward(s, spot.x, spot.y, AI.arrive), shoot: false };
   }
 }
@@ -280,7 +288,7 @@ function carry(v: TeamView, s: AiSkater): SimInput {
   }
 
   const inRange = out > AI.tooClose && out < AI.shootRange && Math.abs(off) < out * 1.1 + 18;
-  if (inRange && s.aiWait === 0 && v.aiRng.next() < AI.shootChance) {
+  if (inRange && s.aiWait === 0 && v.aiRng.next() < (v.level?.shootChance ?? AI.shootChance)) {
     const slap = out > AI.slapFrom;
     s.aiHold = slap ? AI.slapTicks[0] + v.aiRng.int(AI.slapTicks[1] - AI.slapTicks[0] + 1) : AI.wristTicks;
     // He picks a side without reading the goalie: a coin toss.
@@ -294,7 +302,7 @@ function carry(v: TeamView, s: AiSkater): SimInput {
   if (s.aiWait === 0) {
     const on = v.skaters.filter((o) => !o.out);
     const pressed = on.some((o) => o.team !== s.team && Math.hypot(o.x - s.x, o.y - s.y) < AI.pressure && (o.y - s.y) * dir > -6);
-    if (pressed && v.aiRng.next() < AI.passChance) {
+    if (pressed && v.aiRng.next() < (v.level?.passChance ?? AI.passChance)) {
       let mate: AiSkater | null = null;
       for (const m of on) {
         if (m.team !== s.team || m === s) continue;
@@ -320,5 +328,7 @@ function carry(v: TeamView, s: AiSkater): SimInput {
   // Skate in: up his own lane until the top of the circles, then to the slot on his side.
   const tx = out > 130 ? rink.centerX + clamp(off, -75, 75) : rink.centerX + Math.sign(off || 1) * 18;
   const ty = out > 130 ? line - dir * 120 : line - dir * 50;
+  // Open ice ahead: he turns it on.
+  if (v.level && v.level.burst > 0 && v.contact && out > 60 && v.aiRng.next() < v.level.burst && !v.skaters.some((o) => !o.out && o.team !== s.team && Math.abs(o.x - s.x) < 30 && (o.y - s.y) * dir > 0 && (o.y - s.y) * dir < 70)) return { ...toward(s, tx, ty, 4), shoot: false, check: true };
   return { ...toward(s, tx, ty, 4), shoot: false };
 }

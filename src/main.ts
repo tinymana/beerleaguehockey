@@ -1,3 +1,5 @@
+import { gameRules } from './app/session';
+import { sound } from './app/sound';
 import Phaser from 'phaser';
 import { ArenaLabScene } from './app/ArenaLabScene';
 import { BootScene } from './app/BootScene';
@@ -26,6 +28,10 @@ const game = new Phaser.Game({
 
 installTouchControls();
 fitStage(game);
+
+// Browsers only let a page make noise once someone has touched it.
+sound.setOn(gameRules.current.sound);
+for (const type of ['keydown', 'pointerdown', 'touchend']) window.addEventListener(type, () => sound.wake(), { capture: true });
 
 // Debug handle for automated browser checks.
 (window as unknown as { __blh: unknown }).__blh = { game };

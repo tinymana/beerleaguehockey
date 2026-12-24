@@ -69,7 +69,7 @@ export function fitStage(game: Phaser.Game): void {
     // A phone needs the size more than it needs whole-number pixels: while a game is on the ice on a touch screen the
     // stage is stretched to fill the room it has. Everywhere else pixels stay square.
     const fill = Math.min(area.width / (width * zoom), area.height / (height * zoom));
-    const shrink = playing ? fill : fit.shrink;
+    const shrink = playing || document.body.classList.contains('rink3d') ? fill : fit.shrink;
     stage.style.width = `${width * zoom}px`;
     stage.style.height = `${height * zoom}px`;
     stage.style.flexShrink = '0';

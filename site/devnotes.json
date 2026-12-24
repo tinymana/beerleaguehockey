@@ -2,6 +2,37 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.25.0",
+      "date": "2026-12-24",
+      "title": "The big one: a 2.5D rink",
+      "items": [
+        {
+          "tag": "new",
+          "text": "A whole new rink in 2.5D: 3D players with numbers on their backs, reflections, snow, bleachers full of locals."
+        },
+        {
+          "tag": "new",
+          "text": "Bronze, Silver and Gold skill levels. Bronze players fall over. A lot. Gold players put you there."
+        },
+        {
+          "tag": "new",
+          "text": "A burst of speed: hit C (or Check) with the puck."
+        },
+        {
+          "tag": "new",
+          "text": "The ice machine comes out between periods."
+        },
+        {
+          "tag": "new",
+          "text": "Sound: skates, sticks, posts, whistle, horn and crowd."
+        },
+        {
+          "tag": "new",
+          "text": "The league plays 18 games, six teams make the playoffs, and every summer you draft a rookie."
+        }
+      ]
+    },
+    {
       "version": "0.24.0",
       "date": "2026-11-28",
       "title": "A real beer league",

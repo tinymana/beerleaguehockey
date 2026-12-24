@@ -5,6 +5,7 @@ import { addText, fontText } from './pixelFont';
 import { DEFAULT_RULES, RULE_ROWS, cycleRule, isDefault, ruleText, saveRules } from './gameRules';
 import { gameRules, seasonPlay, tuningPanel } from './session';
 import { setTitleArtVisible } from './stage';
+import { sound } from './sound';
 
 interface MenuItem {
   label: string;
@@ -132,9 +133,11 @@ export class TitleScene extends Phaser.Scene {
   private move(delta: number): void {
     if (this.credits) return;
     if (this.options) {
+      sound.blip();
       this.selectOption((this.optionAt + delta + OPTION_COUNT) % OPTION_COUNT);
       return;
     }
+    sound.blip();
     this.select((this.selected + delta + MENU.length) % MENU.length);
   }
 
@@ -168,6 +171,7 @@ export class TitleScene extends Phaser.Scene {
     const item = MENU[this.selected];
     const label = this.labels[this.selected];
     if (!item || !label) return;
+    sound.confirm();
     if (!item.action) {
       // Not built yet: say so, clearly.
       this.status.setText(fontText('Coming soon')).setTint(UI.red);
@@ -205,15 +209,15 @@ export class TitleScene extends Phaser.Scene {
     const shield = this.add.zone(0, 0, GAME_WIDTH, GAME_HEIGHT).setOrigin(0, 0).setInteractive();
     const items: Phaser.GameObjects.GameObject[] = [box, shield];
     items.push(addText(this, GAME_WIDTH / 2, 52, 'Options', UI.gold, 2).setOrigin(0.5, 0));
-    items.push(addText(this, GAME_WIDTH / 2, 76, 'Pick-Up rules', UI.ice).setOrigin(0.5, 0));
+    items.push(addText(this, GAME_WIDTH / 2, 74, 'Pick-Up rules, picture and sound', UI.ice).setOrigin(0.5, 0));
     this.optionRows = [];
     for (let i = 0; i < OPTION_COUNT; i++) {
       // A gap between the rules and the three commands under them.
-      const y = 94 + i * 15 + (i >= RULE_ROWS.length ? 8 : 0);
+      const y = 90 + i * 13 + (i >= RULE_ROWS.length ? 6 : 0);
       const label = addText(this, 126, y, '').setOrigin(0, 0);
       const value = addText(this, GAME_WIDTH - 126, y, '').setOrigin(1, 0);
       // The whole row can be clicked or tapped.
-      const hit = this.add.zone(96, y - 4, GAME_WIDTH - 192, 15).setOrigin(0, 0).setInteractive({ useHandCursor: true });
+      const hit = this.add.zone(96, y - 3, GAME_WIDTH - 192, 13).setOrigin(0, 0).setInteractive({ useHandCursor: true });
       hit.on('pointerover', () => this.selectOption(i));
       hit.on('pointerdown', () => {
         this.selectOption(i);
@@ -261,6 +265,9 @@ export class TitleScene extends Phaser.Scene {
     const rule = RULE_ROWS[this.optionAt];
     if (!rule) return;
     gameRules.current = cycleRule(gameRules.current, rule.key, step);
+    sound.setOn(gameRules.current.sound);
+    sound.wake();
+    sound.blip();
     saveRules(gameRules.current);
     this.selectOption(this.optionAt);
   }
@@ -298,8 +305,8 @@ export class TitleScene extends Phaser.Scene {
       ['Game development', UI.ice, 1],
       ['Built with Claude', UI.white, 1],
       ['', UI.white, 1],
-      ['Rink, skater and font are temporary', UI.dim, 1],
-      ['code-drawn stand-ins', UI.dim, 1],
+      ['The 3D rink, players, sounds and font', UI.dim, 1],
+      ['are temporary, made in code', UI.dim, 1],
       ['', UI.white, 1],
       ['Enter, Esc or a tap to return', UI.gold, 1],
     ];

@@ -12,14 +12,22 @@ import { currentRatings } from './createdPlayer';
 import type { CreatedPlayer, PlayerCareer } from './createdPlayer';
 import { DEVELOPMENT, develop, effort, fasterFor, overall } from './development';
 import { randomName } from './names';
+import { draftOpen, isTaken, makeDraft, onTheClock, openPlaces, scoutsChoice, suitUp } from './draft';
+import type { Draft } from './draft';
 import { PICKUP_ROSTER, portraitOf } from './pickupRoster';
 
-export const SEASON_VERSION = 3;
+export const SEASON_VERSION = 4;
 
 export const SEASON = {
-  /** How many times each team plays every other team: once, for a nine-game season in a ten-team league (Decision 105). */
-  meetings: 1,
-  playoffTeams: 4,
+  /** How many times each team plays every other team: home and away, eighteen games in a ten-team league (Decision 106). */
+  meetings: 2,
+  /** The top six play off (Decision 106): the first two wait in the semifinals. A league of fewer than eight teams sends four. */
+  playoffTeams: 6,
+  /**
+   * A season's development was approved as about four overall points, measured over ten games (Decision 104). However
+   * long the schedule is, a season is worth this many games of development.
+   */
+  developmentGames: 10,
   points: { win: 2, overtimeLoss: 1, loss: 0 },
   /** Skaters a side, then one goalie: C, LW, RW, LD, RD, G. */
   skaters: 5,
@@ -38,10 +46,6 @@ export const SEASON = {
   ages: [19, 46] as const,
   /** A league player whose next birthday would be this plays no more (Decision 105). */
   retireAge: 50,
-  /** The rookie who takes a retired player's place: his age, his ratings relative to the league's base level, and his headroom. */
-  rookieAges: [19, 22] as const,
-  rookieLevel: 25,
-  rookieHeadroom: [8, 22] as const,
 };
 
 /**
@@ -125,6 +129,9 @@ export const PLACEHOLDER_TEAMS: readonly { name: string; abbr: string; colour: n
   { name: 'Teals', abbr: 'TEL', colour: 0x1fa6a0 },
 ];
 
+/** A team's placeholder colour. */
+export const teamColour = (id: number): number => PLACEHOLDER_TEAMS[id]?.colour ?? 0x888888;
+
 export interface SeasonPlayer {
   number: number;
   first: string;
@@ -172,7 +179,7 @@ export interface GameResult {
   played: boolean;
 }
 
-export type GameStage = 'regular' | 'semifinal' | 'final';
+export type GameStage = 'regular' | 'quarterfinal' | 'semifinal' | 'final';
 
 export interface SeasonGame {
   id: number;
@@ -198,8 +205,8 @@ export interface SeasonSummary {
   topScorer: { name: string; team: number; points: number } | null;
   /** The created player's line over the whole season, playoffs included. */
   created: { games: number; goals: number; assists: number } | null;
-  /** Who retired after it, and the rookies who took their places (Decision 105). Absent in seasons from before retirement existed. */
-  retired?: { name: string; team: number; age: number; rookie: string }[];
+  /** Who retired after it (Decision 105). Rookies are in the next season's draft; older saves name them here. Absent in seasons from before retirement existed. */
+  retired?: { name: string; team: number; age: number; rookie?: string }[];
 }
 
 export interface SeasonState {
@@ -215,6 +222,8 @@ export interface SeasonState {
   userTeam: number;
   /** The created player on that team, if there is one. */
   createdId: number | null;
+  /** The summer's draft (Decision 106): no game is played until every pick is in. Kept afterwards to say who was picked. Null in a first season. */
+  draft: Draft | null;
 }
 
 export interface StandingRow {
@@ -244,7 +253,7 @@ export const regularRounds = (teams: number): number => (teams - 1) * SEASON.mee
 export const roundsIn = (state: { games: { stage: string; round: number }[] }): number => Math.max(0, ...state.games.filter((g) => g.stage === 'regular').map((g) => g.round));
 
 /** A round robin by the circle method: every team plays once a round; the second half swaps home and away. */
-export function makeSchedule(teams: number): { round: number; home: number; away: number }[] {
+export function makeSchedule(teams: number, meetings: number = SEASON.meetings): { round: number; home: number; away: number }[] {
   const ring = Array.from({ length: teams }, (_, i) => i);
   const out: { round: number; home: number; away: number }[] = [];
   const half = teams - 1;
@@ -256,7 +265,7 @@ export function makeSchedule(teams: number): { round: number; home: number; away
       // Every team ends within one game of half its games at home.
       const [lo, hi] = a < b ? [a, b] : [b, a];
       const [home, away] = (lo + hi) % 2 === 1 ? [lo, hi] : [hi, lo];
-      for (let m = 0; m < SEASON.meetings; m++) out.push({ round: r + 1 + m * half, home: m % 2 === 0 ? home : away, away: m % 2 === 0 ? away : home });
+      for (let m = 0; m < meetings; m++) out.push({ round: r + 1 + m * half, home: m % 2 === 0 ? home : away, away: m % 2 === 0 ? away : home });
     }
     // Hold the first team, turn the rest.
     ring.splice(1, 0, ring.pop() as number);
@@ -338,7 +347,7 @@ export function newSeason(seed: number, created: CreatedPlayer | null, teamCount
   }
   const teams = levels.map((level, id) => makeTeam(seed, id, level, rng.fork(`team-${id}`), names));
   if (created) teams[0] = joinTeam(teams[0] as SeasonTeam, created);
-  return { version: SEASON_VERSION, seed, number: 1, history: [], teams, games: freshSchedule(teamCount), userTeam: 0, createdId: created?.id ?? null };
+  return { version: SEASON_VERSION, seed, number: 1, history: [], teams, games: freshSchedule(teamCount), userTeam: 0, createdId: created?.id ?? null, draft: null };
 }
 
 /** A player's games and points so far this season, from the results. */
@@ -364,7 +373,7 @@ export function ratingsNow(state: SeasonState, team: number, place: number): Rat
   const line = playerLine(state, team, place);
   // Age slows development: by the ordinary table, or by a created player's own DNA (Decision 105).
   const pace = agePace(p.age, p.aging ?? ORDINARY_AGING);
-  return develop(p.ratings, p.potential, effort(line.games, line.goals + line.assists) * pace, p.faster ?? {});
+  return develop(p.ratings, p.potential, ((effort(line.games, line.goals + line.assists) * SEASON.developmentGames) / Math.max(1, roundsIn(state))) * pace, p.faster ?? {});
 }
 
 /** How good a team is today: the mean of its six players' overalls as developed so far, the goalie counting as one of them. */
@@ -415,11 +424,19 @@ export function simulateGame(state: SeasonState, game: SeasonGame): GameResult {
 
 const done = (g: SeasonGame): boolean => g.result !== null;
 
+/** How many teams play off in this league. */
+export const playoffTeams = (state: { teams: unknown[] }): number => (state.teams.length >= 8 ? SEASON.playoffTeams : 4);
+
 /** The stage the season is in, from what has been played. */
 export function seasonStage(state: SeasonState): GameStage | 'complete' {
   const of = (stage: GameStage): SeasonGame[] => state.games.filter((g) => g.stage === stage);
   if (!of('regular').every(done)) return 'regular';
   const semis = of('semifinal');
+  // A league that had already drawn up its semifinals under the old top-four rule plays them out as they are.
+  if (semis.length === 0 && playoffTeams(state) > 4) {
+    const quarters = of('quarterfinal');
+    if (quarters.length === 0 || !quarters.every(done)) return 'quarterfinal';
+  }
   if (semis.length === 0 || !semis.every(done)) return 'semifinal';
   const final = of('final');
   return final.length > 0 && final.every(done) ? 'complete' : 'final';
@@ -475,6 +492,8 @@ export function scorers(state: SeasonState, stages: readonly GameStage[] = ['reg
 
 /** The next game the player's team has to play, or null when it has none left at this point. */
 export function nextUserGame(state: SeasonState): SeasonGame | null {
+  // Nobody plays until the draft is done.
+  if (draftOpen(state.draft)) return null;
   return state.games.find((g) => !g.result && (g.home === state.userTeam || g.away === state.userTeam)) ?? null;
 }
 
@@ -513,7 +532,7 @@ export function recordResult(state: SeasonState, gameId: number, result: GameRes
 /** Simulate every game the player's team is not waiting on, and draw up the playoffs when they are due. */
 export function settle(state: SeasonState): SeasonState {
   let next = state;
-  for (let guard = 0; guard < 8; guard++) {
+  for (let guard = 0; guard < 12; guard++) {
     const stage = seasonStage(next);
     if (stage === 'complete') return next;
     const open = next.games.filter((g) => g.stage === stage && !g.result);
@@ -538,22 +557,43 @@ export function settle(state: SeasonState): SeasonState {
 
 function drawPlayoffs(state: SeasonState, stage: GameStage | 'complete'): SeasonState {
   const lastId = Math.max(0, ...state.games.map((g) => g.id));
+  const seeds = standings(state).slice(0, playoffTeams(state)).map((r) => r.team);
+  const add = (at: GameStage, round: number, pairs: [number, number][]): SeasonState => ({
+    ...state,
+    games: [...state.games, ...pairs.map(([home, away], i): SeasonGame => ({ id: lastId + 1 + i, stage: at, round, home, away, result: null }))],
+  });
+  // The higher seed is always at home.
+  const bySeed = (a: number, b: number): number => seeds.indexOf(a) - seeds.indexOf(b);
+  if (stage === 'quarterfinal' && !state.games.some((g) => g.stage === 'quarterfinal')) {
+    if (seeds.length < 6) return state;
+    // Third against sixth, fourth against fifth; first and second have earned the night off.
+    return add('quarterfinal', 1, [
+      [seeds[2] as number, seeds[5] as number],
+      [seeds[3] as number, seeds[4] as number],
+    ]);
+  }
   if (stage === 'semifinal' && !state.games.some((g) => g.stage === 'semifinal')) {
-    const seeds = standings(state).slice(0, SEASON.playoffTeams).map((r) => r.team);
     if (seeds.length < 4) return state;
-    // First against fourth, second against third; the higher seed is at home.
-    const pairs: [number, number][] = [
-      [seeds[0] as number, seeds[3] as number],
-      [seeds[1] as number, seeds[2] as number],
-    ];
-    return { ...state, games: [...state.games, ...pairs.map(([home, away], i): SeasonGame => ({ id: lastId + 1 + i, stage: 'semifinal', round: 1, home, away, result: null }))] };
+    if (seeds.length === 4) {
+      return add('semifinal', 1, [
+        [seeds[0] as number, seeds[3] as number],
+        [seeds[1] as number, seeds[2] as number],
+      ]);
+    }
+    const through = state.games.filter((g) => g.stage === 'quarterfinal').map(winnerOf);
+    if (through.length !== 2 || through.some((w) => w === null)) return state;
+    // First gets the lower of the two that came through, second the other.
+    const [upper, lower] = (through as number[]).sort(bySeed) as [number, number];
+    return add('semifinal', 2, [
+      [seeds[0] as number, lower],
+      [seeds[1] as number, upper],
+    ]);
   }
   if (stage === 'final' && !state.games.some((g) => g.stage === 'final')) {
     const winners = state.games.filter((g) => g.stage === 'semifinal').map(winnerOf);
     if (winners.length !== 2 || winners.some((w) => w === null)) return state;
     const order = standings(state).map((r) => r.team);
-    const [home, away] = (winners as number[]).sort((a, b) => order.indexOf(a) - order.indexOf(b)) as [number, number];
-    return { ...state, games: [...state.games, { id: lastId + 1, stage: 'final', round: 2, home, away, result: null }] };
+    return add('final', 3, [(winners as number[]).sort((a, b) => order.indexOf(a) - order.indexOf(b)) as [number, number]]);
   }
   return state;
 }
@@ -594,23 +634,6 @@ export function bankSeason(player: CreatedPlayer, state: SeasonState): CreatedPl
   return { ...player, career: { ratings, seasons: [...before.seasons, state.seed], games: before.games + line.games, goals: before.goals + line.goals, assists: before.assists + line.assists } };
 }
 
-/** A rookie for a retired player's place: young, raw, with more room to grow than most. Seeded by the new season, his team and his place. */
-function makeRookie(seed: number, team: SeasonTeam, place: number, names: Set<string>): SeasonPlayer {
-  const rng = new Rng(seed).fork(`rookie-${team.id}-${place}`);
-  let name = randomName(rng);
-  while (names.has(`${name.first} ${name.last}`)) name = randomName(rng);
-  names.add(`${name.first} ${name.last}`);
-  // A face nobody else on the team has, if there is one.
-  const taken = new Set(team.players.filter((_, i) => i !== place).map((p) => p.face));
-  let face = rng.int(PICKUP_ROSTER.faces);
-  for (let tries = 0; tries < 40 && taken.has(face); tries++) face = rng.int(PICKUP_ROSTER.faces);
-  const keys = place === SEASON.skaters ? PICKUP_ROSTER.ratedGoalie : PICKUP_ROSTER.rated;
-  const ratings: Ratings = Object.fromEntries(keys.map((key) => [key, Math.max(1, Math.round(SEASON.rookieLevel - SEASON.ratingSpread + rng.range(0, SEASON.ratingSpread * 2)))]));
-  const [lo, hi] = SEASON.rookieHeadroom;
-  const potential: Ratings = Object.fromEntries(keys.map((key) => [key, Math.min(99, (ratings[key] as number) + lo + rng.int(hi - lo + 1))]));
-  return { number: 0, first: name.first, last: name.last, face, age: SEASON.rookieAges[0] + rng.int(SEASON.rookieAges[1] - SEASON.rookieAges[0] + 1), ratings, potential };
-}
-
 /** How a finished season is remembered. */
 export function summarize(state: SeasonState): SeasonSummary | null {
   const champ = champion(state);
@@ -644,7 +667,7 @@ export function nextSeason(state: SeasonState, created: CreatedPlayer | null): S
   const stays = created !== null && created.id === state.createdId;
   const seed = (state.seed * 48271 + 12345) % 2147483647;
   const retired: NonNullable<SeasonSummary['retired']> = [];
-  const names = new Set(state.teams.flatMap((t) => t.players.map((p) => `${p.first} ${p.last}`)));
+  const vacancies: Draft['vacancies'] = [];
   const teams = state.teams.map((t) => ({
     ...t,
     players: t.players.map((p, place): SeasonPlayer => {
@@ -654,10 +677,10 @@ export function nextSeason(state: SeasonState, created: CreatedPlayer | null): S
         return { ...p, age: p.age + 1, ratings: offSeasonDecline(currentRatings(created), p.age, p.aging ?? ORDINARY_AGING), potential: { ...created.dna.potential } };
       }
       if (p.age + 1 >= SEASON.retireAge) {
-        // He hangs them up; a rookie takes his number and his place.
-        const rookie = makeRookie(seed, t, place, names);
-        retired.push({ name: `${p.first.charAt(0)}. ${p.last}`, team: t.id, age: p.age, rookie: `${rookie.first.charAt(0)}. ${rookie.last}` });
-        return { ...rookie, number: p.number };
+        // He hangs them up. His name stays on the list until the draft fills his place.
+        retired.push({ name: `${p.first.charAt(0)}. ${p.last}`, team: t.id, age: p.age });
+        vacancies.push({ team: t.id, place });
+        return p;
       }
       const now = ratingsNow(state, t.id, place);
       const ratings = offSeasonDecline(now, p.age, p.aging ?? ORDINARY_AGING);
@@ -668,7 +691,57 @@ export function nextSeason(state: SeasonState, created: CreatedPlayer | null): S
     }),
   }));
   summary.retired = retired;
-  return { version: SEASON_VERSION, seed, number: state.number + 1, history: [...state.history, summary], teams, games: freshSchedule(teams.length), userTeam: state.userTeam, createdId: stays ? state.createdId : null };
+  // Last season's worst picks first.
+  const draft = makeDraft(seed, teams, vacancies, [...summary.order].reverse());
+  return runDraft({ version: SEASON_VERSION, seed, number: state.number + 1, history: [...state.history, summary], teams, games: freshSchedule(teams.length), userTeam: state.userTeam, createdId: stays ? state.createdId : null, draft });
+}
+
+/** Make the pick that is due. Returns the season unchanged when it is not allowed: not his turn, already taken, or a place he may not take. */
+function applyPick(state: SeasonState, team: number, choice: { prospect: number; place: number } | null): SeasonState {
+  const d = state.draft;
+  const t = state.teams[team];
+  if (!d || !t || onTheClock(d) !== team) return state;
+  if (choice === null) return { ...state, draft: { ...d, picks: [...d.picks, { team, prospect: null, place: null, replaced: null }] } };
+  const prospect = d.prospects[choice.prospect];
+  const old = t.players[choice.place];
+  if (!prospect || !old || isTaken(d, choice.prospect) || !openPlaces(d, t, choice.prospect).includes(choice.place)) return state;
+  const teams = state.teams.map((x) => (x.id === team ? suitUp(x, choice.place, prospect.player) : x));
+  const draft: Draft = {
+    ...d,
+    picks: [...d.picks, { team, prospect: choice.prospect, place: choice.place, replaced: `${old.first.charAt(0)}. ${old.last}` }],
+    vacancies: d.vacancies.filter((v) => v.team !== team || v.place !== choice.place),
+  };
+  return { ...state, teams, draft };
+}
+
+/** Let the computer teams pick until it is the player's turn, or everyone has picked. */
+function runDraft(state: SeasonState): SeasonState {
+  let next = state;
+  for (let team = onTheClock(next.draft); team !== null && team !== next.userTeam; team = onTheClock(next.draft)) {
+    next = applyPick(next, team, scoutsChoice(next.draft as Draft, next.teams[team] as SeasonTeam));
+  }
+  return next;
+}
+
+/** Must the player pick (he has a place to fill), or may he pass? */
+export function mayPass(state: SeasonState): boolean {
+  const d = state.draft;
+  return d !== null && !d.vacancies.some((v) => v.team === state.userTeam);
+}
+
+/** The player's pick: a prospect and the place he takes, or null to pass. Then the others pick until his next turn. */
+export function draftPick(state: SeasonState, choice: { prospect: number; place: number } | null): SeasonState {
+  if (onTheClock(state.draft) !== state.userTeam) return state;
+  if (choice === null && !mayPass(state)) return state;
+  const picked = applyPick(state, state.userTeam, choice);
+  return picked === state ? state : runDraft(picked);
+}
+
+/** Leave the rest of the draft to the scouts: they pick for the player's team as the computer teams do. */
+export function finishDraft(state: SeasonState): SeasonState {
+  let next = state;
+  while (onTheClock(next.draft) === next.userTeam) next = draftPick(next, scoutsChoice(next.draft as Draft, next.teams[next.userTeam] as SeasonTeam));
+  return next;
 }
 
 export function serializeSeason(state: SeasonState): string {
@@ -679,7 +752,7 @@ export function serializeSeason(state: SeasonState): string {
 export function parseSeason(text: string): SeasonState {
   const raw = JSON.parse(text) as Partial<SeasonState> | null;
   if (typeof raw !== 'object' || raw === null) throw new Error('not a season');
-  if (raw.version !== 1 && raw.version !== 2 && raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
+  if (raw.version !== 1 && raw.version !== 2 && raw.version !== 3 && raw.version !== SEASON_VERSION) throw new Error(`season version ${String(raw.version)} is not ${SEASON_VERSION}`);
   if (!Number.isInteger(raw.seed)) throw new Error('no seed');
   // Migration 1 -> 2 (Decision 103): players had no ceilings. Each gets the seeded ceilings a new season would give him;
   // a created player in a version 1 season is treated the same (his own ceilings come back with his next season).
@@ -705,10 +778,10 @@ export function parseSeason(text: string): SeasonState {
       if (typeof p.potential !== 'object' || p.potential === null) throw new Error(`a player on team ${i} has no ceilings`);
     }
   }
-  if (!Array.isArray(raw.games) || raw.games.length < regularRounds(teams.length) * (teams.length / 2)) throw new Error('the schedule is missing');
+  if (!Array.isArray(raw.games) || raw.games.length < (teams.length - 1) * (teams.length / 2)) throw new Error('the schedule is missing');
   const ids = new Set<number>();
   for (const g of raw.games) {
-    const ok = typeof g === 'object' && g !== null && Number.isInteger(g.id) && !ids.has(g.id) && ['regular', 'semifinal', 'final'].includes(g.stage) && Number.isInteger(g.round) && g.home !== g.away && [g.home, g.away].every((t) => Number.isInteger(t) && t >= 0 && t < teams.length);
+    const ok = typeof g === 'object' && g !== null && Number.isInteger(g.id) && !ids.has(g.id) && ['regular', 'quarterfinal', 'semifinal', 'final'].includes(g.stage) && Number.isInteger(g.round) && g.home !== g.away && [g.home, g.away].every((t) => Number.isInteger(t) && t >= 0 && t < teams.length);
     if (!ok) throw new Error('a game is damaged');
     ids.add(g.id);
     if (g.result !== null) {
@@ -724,5 +797,8 @@ export function parseSeason(text: string): SeasonState {
   const history = older && raw.history === undefined ? [] : raw.history;
   if (!Number.isInteger(number) || (number as number) < 1) throw new Error('no season number');
   if (!Array.isArray(history) || history.some((h) => typeof h !== 'object' || h === null || !Number.isInteger(h.number) || !Number.isInteger(h.champion) || !Array.isArray(h.order))) throw new Error('the league history is damaged');
-  return { version: SEASON_VERSION, seed: raw.seed as number, number: number as number, history, teams, games: raw.games, userTeam: raw.userTeam as number, createdId };
+  // Migration 3 -> 4 (Decision 106): no draft had been held. A league under way keeps the schedule it has.
+  const draft = raw.version === SEASON_VERSION ? (raw.draft ?? null) : null;
+  if (draft !== null && (!Array.isArray(draft.prospects) || !Array.isArray(draft.order) || !Array.isArray(draft.picks) || !Array.isArray(draft.vacancies) || draft.picks.length > draft.order.length || draft.prospects.some((p) => !p || typeof p.player !== 'object' || p.player === null || !['F', 'D', 'G'].includes(p.position)))) throw new Error('the draft is damaged');
+  return { version: SEASON_VERSION, seed: raw.seed as number, number: number as number, history, teams, games: raw.games, userTeam: raw.userTeam as number, createdId, draft };
 }

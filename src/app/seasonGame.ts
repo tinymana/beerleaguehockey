@@ -3,6 +3,8 @@
  * words on the season screen. Pure: no Phaser, no browser, so it can be tested.
  */
 import type { RosterPlayer } from '../dynasty/pickupRoster';
+import { draftOpen, scoutGrade } from '../dynasty/draft';
+import type { Prospect } from '../dynasty/draft';
 import { ATTRIBUTE_LABELS } from '../dynasty/attributes';
 import { biggestGains, overall } from '../dynasty/development';
 import { SEASON, champion, createdPlace, nextUserGame, playerLine, ratingsNow, roundsIn, scorers, seasonStage, standings } from '../dynasty/season';
@@ -72,14 +74,16 @@ export function stageTitle(state: SeasonState): string {
   const season = `Season ${state.number}`;
   if (stage === 'complete') return `${season} is over`;
   if (stage === 'final') return `${season}  The final`;
+  if (draftOpen(state.draft)) return `${season}  The rookie draft`;
   if (stage === 'semifinal') return `${season}  Semifinals`;
+  if (stage === 'quarterfinal') return `${season}  First round`;
   const next = state.games.find((g) => g.stage === 'regular' && !g.result);
   return `${season}  Round ${next ? next.round : roundsIn(state)} of ${roundsIn(state)}`;
 }
 
 export const STANDINGS_HEAD = '    Team     GP  W  L OTL PTS  GF  GA';
 
-/** One line a team, best first; the top four make the playoffs. */
+/** One line a team, best first; the top six make the playoffs. */
 export function standingsLines(state: SeasonState): { text: string; team: number }[] {
   return standings(state).map((r, i) => {
     const t = state.teams[r.team] as SeasonTeam;
@@ -89,7 +93,7 @@ export function standingsLines(state: SeasonState): { text: string; team: number
 
 /** The scoring leaders: "1. #19 D. Rhodes    RED  6 G  4 A 10 P". */
 export function scorerLines(state: SeasonState, count: number): { text: string; team: number; mine: boolean }[] {
-  const stages = seasonStage(state) === 'regular' ? (['regular'] as const) : (['regular', 'semifinal', 'final'] as const);
+  const stages = seasonStage(state) === 'regular' ? (['regular'] as const) : (['regular', 'quarterfinal', 'semifinal', 'final'] as const);
   return scorers(state, stages)
     .filter((r) => r.points > 0)
     .slice(0, count)
@@ -112,7 +116,7 @@ export function resultLine(state: SeasonState, game: SeasonGame): string {
 /** The games most recently finished: the last round played, or the playoff games so far. */
 export function lastResults(state: SeasonState): { title: string; lines: string[] } {
   const playoffs = state.games.filter((g) => g.stage !== 'regular' && g.result);
-  if (playoffs.length) return { title: 'Playoffs', lines: playoffs.map((g) => `${g.stage === 'final' ? 'Final: ' : 'Semi:  '}${resultLine(state, g)}`) };
+  if (playoffs.length) return { title: 'Playoffs', lines: playoffs.map((g) => `${g.stage === 'final' ? 'Final: ' : g.stage === 'semifinal' ? 'Semi:  ' : 'First: '}${resultLine(state, g)}`) };
   const finished = state.games.filter((g) => g.stage === 'regular' && g.result);
   const round = Math.max(0, ...finished.map((g) => g.round));
   return { title: round ? `Round ${round} results` : '', lines: finished.filter((g) => g.round === round).map((g) => resultLine(state, g)) };
@@ -123,12 +127,12 @@ export function nextLine(state: SeasonState): string {
   const game = nextUserGame(state);
   if (game) {
     const [home, away] = [state.teams[game.home] as SeasonTeam, state.teams[game.away] as SeasonTeam];
-    const what = game.stage === 'final' ? 'The final' : game.stage === 'semifinal' ? 'Semifinal' : 'Next game';
+    const what = game.stage === 'final' ? 'The final' : game.stage === 'semifinal' ? 'Semifinal' : game.stage === 'quarterfinal' ? 'First round' : 'Next game';
     return `${what}: ${away.name} at ${home.name}`;
   }
   const champ = champion(state);
   if (champ !== null) return `Champions: ${(state.teams[champ] as SeasonTeam).name}${champ === state.userTeam ? '. That is you!' : ''}`;
-  return 'Your season is over';
+  return draftOpen(state.draft) ? 'Your pick in the draft' : 'Your season is over';
 }
 
 /**
@@ -178,4 +182,42 @@ export function retiredLine(state: SeasonState): string {
   if (gone.length === 0) return '';
   const first = gone[0];
   return `Retired: ${gone.length}${first ? ` (${first.name} ${first.age}${gone.length > 1 ? '...' : ''})` : ''}`.slice(0, 34);
+}
+
+/** One draft row: "F K. Halvorsen       20  Now 26  Scouts A". */
+export function prospectLine(p: Prospect): string {
+  const who = p.player;
+  return `${p.position} ${`${who.first.charAt(0)}. ${who.last}`.padEnd(15).slice(0, 15)} ${who.age}  Now ${pad(Math.round(overall(who.ratings)), 2)}  Scouts ${scoutGrade(p)}`;
+}
+
+/** What a prospect does best, for the panel beside the list. */
+export function prospectStrengths(p: Prospect, count: number): string[] {
+  return (Object.entries(p.player.ratings) as [keyof typeof ATTRIBUTE_LABELS, number][])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, count)
+    .map(([key, value]) => `${ATTRIBUTE_LABELS[key].padEnd(20).slice(0, 20)}${pad(Math.round(value), 3)}`);
+}
+
+const PLACE = ['C', 'LW', 'RW', 'LD', 'RD', 'G'];
+
+/** A team's players for the draft page: "LW  #17 T. Moss         41  29", with "retired" where a place is empty. */
+export function rosterLines(state: SeasonState, team: number): string[] {
+  const t = state.teams[team] as SeasonTeam;
+  return t.players.map((p, i) => {
+    const gone = state.draft?.vacancies.some((v) => v.team === team && v.place === i);
+    const name = `#${p.number} ${p.first.charAt(0)}. ${p.last}`.padEnd(17).slice(0, 17);
+    return `${(PLACE[i] ?? '').padEnd(3)}${gone ? 'retired, must fill'.padEnd(17) : name}${gone ? '' : ` ${p.age}  ${pad(Math.round(overall(p.ratings)), 2)}`}`;
+  });
+}
+
+/** The latest picks, newest last: "RED K. Halvorsen (F)". */
+export function pickLines(state: SeasonState, count: number): string[] {
+  const d = state.draft;
+  if (!d) return [];
+  return d.picks
+    .map((p, i) => {
+      const who = p.prospect === null ? null : d.prospects[p.prospect];
+      return `${pad(i + 1, 2)}. ${(state.teams[p.team] as SeasonTeam).abbr} ${who ? `${who.player.first.charAt(0)}. ${who.player.last} (${who.position})` : 'passed'}`;
+    })
+    .slice(-count);
 }

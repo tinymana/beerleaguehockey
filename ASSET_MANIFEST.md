@@ -137,3 +137,7 @@ Not deployed: any zip, any full-resolution reference sheet, anything under `art/
 | Source | Production file | Size | Notes |
 | --- | --- | --- | --- |
 | Nov 28 fans sheet (image generator, `BLH_fans_sheet_nov28.jpg`, 2400x1792 JPEG, kept outside the repository) | `public/assets/crowd/fans_16x24.png` (8x8 cells of 16x24) | 128x192 | v0.19.0. **Stopgap:** 64 fans reduced from about 26x46 by `scripts/art/process_fans.py` (Decision 100). The sheet's stand pieces are not used |
+
+## 2.5D rink (Decision 108, v0.25.0)
+
+Everything in it is made in code at run time and is **temporary**: players, goalies, referee, rink, boards and advertisers, nets, benches, crowd, ice machine, sounds. No new files. The one supplied picture used is the official crest (`public/assets/arena/ice/logos/09.13/center_logo.png`), drawn on the ice in perspective.
