@@ -17,7 +17,7 @@ import { AIM, FEEL, ONE_TIMER, SHOOT, TEAM } from './tuning';
 import { AI, faceoffSpot, teamInputs } from './teamAi';
 import type { Role } from './teamAi';
 import { attackDir, attackEnd } from './teamAi';
-import { CONTACT, MATCH, REFEREES, boxDoor, emptyStats, endZoneDot, faceoffDots, lineupSpot, neutralDot, penaltySeconds } from './match';
+import { CONTACT, MATCH, REFEREES, assistsFrom, boxDoor, emptyStats, endZoneDot, faceoffDots, lineupSpot, neutralDot, penaltySeconds } from './match';
 import { quantize8, stickAim } from './input';
 import type { Foul, MatchState, StopReason } from './match';
 import { NO_INPUT } from './input';
@@ -1499,7 +1499,7 @@ export class SkatingSim {
     m.goals.push({
       team,
       scorer: own ? (this.chain[this.chain.length - 1] ?? -1) : -1,
-      assists: own ? this.chain.slice(-3, -1).reverse() : [],
+      assists: own ? assistsFrom(this.chain) : [],
       period: m.period,
       time: m.clock,
       powerPlay,

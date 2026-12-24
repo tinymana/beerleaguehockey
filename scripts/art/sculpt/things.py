@@ -73,7 +73,13 @@ def fan(folder, pose):
         t.carve('cup', both(cup, plane(hands[0] + v(0, 1.4, 0), (0, 1, 0))), hands[0] - 1, hands[0] + 2.4, 0.12, 90)
     # Head and hat.
     hv, hf, _, eye = H.head(folder, [('caucasian-male-young.target', 0.6), ('african-male-young.target', 0.2)])
-    vv, ff, _ = kit.keep(hv, hf, (hv[hf].mean(1)[:, 1] < 1.0))
+    # No scalp under the hat, and no chest: only as much neck as goes into the collar, drawn in so it stays inside the coat.
+    mid = hv[hf].mean(1)[:, 1]
+    vv, ff, _ = kit.keep(hv, hf, (mid < 1.0) & (mid > -2.3))
+    low = np.clip((-1.5 - vv[:, 1]) / 0.6, 0, 1)[:, None]
+    axis = np.stack([np.zeros(len(vv)), vv[:, 1], np.full(len(vv), -0.42)], -1)
+    r = np.linalg.norm(vv - axis, axis=1, keepdims=True)
+    vv = axis + (vv - axis) * (1 - low * (1 - np.minimum(1, 0.72 / np.maximum(r, 1e-6))))
     at = neck + v(0, 2.45, 0.75)
     nod = rot('x', -0.10 if stand else 0.10)
     tint = np.ones((len(vv), 3), np.float32)

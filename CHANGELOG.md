@@ -4,7 +4,7 @@ Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
 ## 0.26.0 - 2026-12-24 - The rink, for real
 
-315 tests. Creative director, on the v0.25.0 look: "i hate how it looks looks like a kids game ... get it a photo real as you can in a 2.5 d space" (Decision 111). The game underneath is untouched: same rules, speeds and measured rates.
+316 tests. Creative director, on the v0.25.0 look: "i hate how it looks looks like a kids game ... get it a photo real as you can in a 2.5 d space" (Decision 111). The game underneath plays the same: same rules, speeds and measured rates. One scoring fix.
 
 ### Changed (the 2.5D rink only; Classic is as it was)
 - **People.** New sculpted players, goalies and referees with adult proportions: a real head behind a cage, a visor or nothing, cloth sweaters draped over the pads with their own folds, printed names, numbers, crests and stripes, helmets, gloves, skates with steel, sticks with tape. About 35,000 triangles a man, a third of that on a phone.
@@ -17,6 +17,9 @@ Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
 ### Added
 - A computer that cannot keep up gets a softer picture first, then the plain rink in the middle of the game, without a restart, and remembers it. Changing Rink view in Options gives the full rink another try.
+
+### Fixed
+- After a give and go, a scorer could be given an assist on his own goal. Assists now go to the last two *other* players to have had the puck. Old season results are left as they were recorded.
 
 ### Known issues
 - **Still checked only in a browser drawing in software**, not on a real graphics card, phone or gamepad. How fast it runs on your machine is the first thing to find out. The full rink draws about 1.7 million triangles a frame in 148 calls.

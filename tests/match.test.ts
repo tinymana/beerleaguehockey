@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTACT, MATCH, REFEREES, clockText, faceoffDots, lineupSpot, penaltySeconds, periodText } from '../src/match/sim/match';
+import { CONTACT, MATCH, REFEREES, assistsFrom, clockText, faceoffDots, lineupSpot, penaltySeconds, periodText } from '../src/match/sim/match';
 import type { Referee } from '../src/match/sim/match';
 import { RINK, goalLineY } from '../src/match/sim/rink';
 import { SIM_DT, SkatingSim } from '../src/match/sim/skatingSim';
@@ -570,6 +570,14 @@ describe('a beat for the call, and the walk to the box (creative director, Nov 2
 });
 
 describe('after a goal: time to read who scored', () => {
+  it('nobody assists on his own goal: a give and go credits the man who gave it back, and the one before', () => {
+    expect(assistsFrom([4])).toEqual([]);
+    expect(assistsFrom([0, 1])).toEqual([0]);
+    expect(assistsFrom([0, 1, 0])).toEqual([1]);
+    expect(assistsFrom([3, 0, 1, 0])).toEqual([1, 3]);
+    expect(assistsFrom([4, 3, 1, 0])).toEqual([1, 3]);
+  });
+
   it('holds play for the goal card, records scorer and assists in passing order, and the shoot button moves it on', () => {
     const sim = game({ seed: 15, referee: NEVER });
     onlyThese(sim, [0, 1, 2]);

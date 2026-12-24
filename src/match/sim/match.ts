@@ -116,6 +116,12 @@ export interface TeamStats {
   powerPlayGoals: number;
 }
 
+/** The last two other men of his side to have had the puck, latest first. Nobody assists on his own goal. */
+export function assistsFrom(chain: readonly number[]): number[] {
+  const scorer = chain[chain.length - 1];
+  return [...new Set([...chain].reverse())].filter((i) => i !== scorer).slice(0, 2);
+}
+
 export interface GoalRecord {
   team: 0 | 1;
   scorer: number;
