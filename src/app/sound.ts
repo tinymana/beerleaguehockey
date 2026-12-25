@@ -163,6 +163,11 @@ class Sound {
       this.tone(170, 0.1, 0.3, 'triangle', 80);
       this.hiss(700, 0.9, 0.1, 0.35);
       this.crowdLevel = Math.max(this.crowdLevel, 0.4);
+    } else if (e.type === 'block') {
+      // Off shin pads: a dull knock.
+      const k = Math.min(1, e.speed / 420);
+      this.tone(240, 0.07, 0.24 * k, 'triangle', 120);
+      this.hiss(1100, 1.1, 0.07, 0.34 * k);
     } else if (e.type === 'hit') {
       this.tone(95, 0.25, 0.5, 'triangle', 40);
       this.hiss(260, 0.7, 0.25, 0.9);

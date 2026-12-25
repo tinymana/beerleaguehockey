@@ -220,7 +220,7 @@ describe('a full game: clock, periods and faceoffs (Decision 86)', () => {
     const g = sim.goalies.find((x) => x.end === 'top');
     if (!g) throw new Error('no goalie');
     // A soft shot straight into his chest.
-    [sim.puck.x, sim.puck.y, sim.puck.vx, sim.puck.vy, sim.puck.z] = [g.x, g.y + 30, 0, -220, 9];
+    [sim.puck.x, sim.puck.y, sim.puck.vx, sim.puck.vy, sim.puck.z, sim.puck.vz] = [g.x, g.y + 30, 0, -220, 11, 0];
     const events = until(sim, 'whistle', IDLE, 120);
     expect(events).toContainEqual({ type: 'whistle', reason: 'freeze' });
     expect(match(sim).dot.y).toBe(top + 80);

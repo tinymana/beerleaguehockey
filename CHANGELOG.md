@@ -2,6 +2,45 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.29.0 - 2026-12-24 - The puck
+
+349 tests. Creative director: "The puck is behaving weird"; "More specifically it caroms hard off walls" (Decision 117).
+
+### What was wrong
+Measured over 20 silver games, computer against computer (`scripts/measure_puck.ts`, new). A game is about 8 minutes of play.
+- **Off the boards** it kept 65% of its speed however hard it hit, and lost nothing along the wall. A hard shot wide of the net came back 516 px, past centre ice. The outside of the net threw it back just as hard.
+- **It jumped.** 153 times a game it moved more than 6 px further in one step than anything could have moved it: off a man's skates onto his blade, onto the stick for a shot.
+- **It went through people:** 26 times a game, most of them hard shots and passes.
+- **It hung in the air.** Gravity was half of what a rink has, so a missed shot floated for a second and a half and then landed dead.
+- **It stopped dead** at every whistle and in the net on every goal, and dropped straight to the ice off a goalie's pads.
+- **It could be carried** through the netting, and over the goal line without a goal.
+- **In the picture** it trailed behind the blade, slid back under a man's skates while he wound up, lay on the ice when a goalie had caught it, and could not be seen at all when the man carrying it skated away from the camera.
+
+### What it does now
+- **Boards** give. A soft puck comes back with about 40% of its speed into them, a hard one with about 20%, and it loses some along the wall. The same hard shot wide now dies about 170 px off the end boards. It still rims round a corner. The outside of the net is dead.
+- **On a stick** it is drawn in to the blade over about a fifth of a second, and passes and shots leave from where it is.
+- **Off people:** a puck too hard to take, or in the air, comes off whoever is in the way, square or glancing. "Blocked" shows for a hard one. The computer shoots less often into legs.
+- **In the air** it falls at close to real speed and skips when it lands. Shots climb exactly as high as before.
+- **Around the net:** a goal goes on into the back of the net and drops. The netting, the posts and the goalie stop a puck on a stick, and one carried over the line past the goalie counts.
+- **After a whistle** it runs out along the ice, then somebody flips it to the referee, who drops it from his hand at the faceoff.
+- **In the picture** it sits against the forehand of the blade, stays on the ice during a wind-up, leaves on a straight line, and is in the goalie's glove or under him when he has it. Behind a player it shows through him as a dark disc with a pale edge.
+
+### Measured, 100 games a level, computer against computer
+| | Goals a game, was | now | Penalties a game, was | now |
+| --- | --- | --- | --- | --- |
+| Bronze | 5.3 | 4.7 | 6.3 | 1.2 |
+| Silver | 9.0 | 8.9 | 7.1 | 2.1 |
+| Gold | 9.8 | 9.0 | 5.5 | 5.9 |
+
+- Jumps over 6 px: 153 a game, now under 1. Hard pucks through people: 22, now 1.
+- **Six of silver's seven penalties a game were false trips.** When a man gathered the puck off his skates it leapt to his blade, out of a checker's reach, and the referee called the reach a trip. A stick check on a man who has only just got the puck is now nothing at all.
+- Silver's computer shoots a little less and a little wilder (`shootChance` 0.13 to 0.115, `wild` 1.55 to 1.7) to keep goals at the agreed 8 to 9. No goalie value changed. All of it is starting values.
+
+### Known issues
+- Not played by hand on a real phone, gamepad or graphics card.
+- A blade is still drawn through the boards when a man faces them close up. The puck stays on the ice side.
+- A puck that starts in among somebody's skates, as in a scrum, still slides out through him.
+
 ## 0.28.0 - 2026-12-24 - In your hand
 
 333 tests. Creative director: "we need this mobile first" (Decision 114); "place is a public skate place usually 2 sections of bleachers and max 10 people unless playoffs" (Decision 115); "models are meh" (Decision 116). The game underneath is untouched: no file in `src/match/sim` changed, so rules, speeds and rates are those of v0.27.0.

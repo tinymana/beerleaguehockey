@@ -2,6 +2,41 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.29.0",
+      "date": "2026-12-24",
+      "title": "The puck",
+      "items": [
+        {
+          "tag": "fixed",
+          "text": "The puck no longer rockets back off the boards. Miss the net and it dies in the corner, where somebody has to go and get it."
+        },
+        {
+          "tag": "fixed",
+          "text": "No more puck jumping onto sticks or passing through people. Hard shots get blocked now, and it stings."
+        },
+        {
+          "tag": "fixed",
+          "text": "Shots drop like a puck, not a balloon, and skip when they land."
+        },
+        {
+          "tag": "new",
+          "text": "Walk it past the goalie and over the line and it counts."
+        },
+        {
+          "tag": "improved",
+          "text": "Goalies hold the puck in the glove, goals hit the back of the net, and the ref drops the puck from his hand."
+        },
+        {
+          "tag": "improved",
+          "text": "Lose sight of the puck behind a big body? It shows through."
+        },
+        {
+          "tag": "fixed",
+          "text": "Refs have stopped calling trips that never happened."
+        }
+      ]
+    },
+    {
       "version": "0.28.0",
       "date": "2026-12-24",
       "title": "In your hand",

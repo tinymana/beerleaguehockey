@@ -669,6 +669,8 @@ export class SkatingScene extends Phaser.Scene {
         this.cameras.main.shake(90, 0.004);
         if (e.target === this.sim.controlled || e.team === 0) buzz(30);
         if (e.clean) this.drawNote = { text: 'Big hit!', time: 1 };
+      } else if (e.type === 'block' && e.speed > 300 && this.sim.match) {
+        this.drawNote = { text: 'Blocked', time: 0.8 };
       } else if (e.type === 'fall' && e.skater === this.sim.controlled) {
         this.drawNote = { text: 'Lost an edge!', time: 1 };
       } else if (e.type === 'fumble' && e.skater === this.sim.controlled) {

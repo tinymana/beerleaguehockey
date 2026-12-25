@@ -54,6 +54,9 @@ export const AI = {
   tooClose: 22,
   /** Chance per tick of taking the shot once in range (about a quarter of a second on average). */
   shootChance: 0.07,
+  /** A man this close to the line of the shot (px) is in the way of it, and he shoots into him this share as often: it only hits his legs. */
+  laneWidth: 7,
+  intoLegs: 0.25,
   /** From farther out than this he winds up a slap shot. */
   slapFrom: 70,
   /** Ticks the shoot button is held: a wrist shot, and the shortest and longest slap shot wind-ups. */
@@ -407,6 +410,17 @@ function unstick(v: TeamView, s: AiSkater, input: SimInput): SimInput {
   return input;
 }
 
+/** Can he see the net? Nobody's legs between him and the middle of it. */
+function laneOpen(v: TeamView, s: AiSkater, line: number): boolean {
+  const [dx, dy] = [v.rink.centerX - s.x, line - s.y];
+  const long = Math.hypot(dx, dy) || 1;
+  return !v.skaters.some((o) => {
+    if (o === s || o.out) return false;
+    const along = ((o.x - s.x) * dx + (o.y - s.y) * dy) / long;
+    return along > 6 && along < long - 4 && Math.abs((o.x - s.x) * dy - (o.y - s.y) * dx) / long < AI.laneWidth;
+  });
+}
+
 /** The computer's puck carrier: skate in, pass if pressured, shoot when in range. */
 function carry(v: TeamView, s: AiSkater): SimInput {
   const { rink } = v;
@@ -448,7 +462,7 @@ function carry(v: TeamView, s: AiSkater): SimInput {
   }
 
   const inRange = out > AI.tooClose && out < AI.shootRange && Math.abs(off) < out * 1.1 + 18;
-  if (inRange && s.aiWait === 0 && v.aiRng.next() < (v.level?.shootChance ?? AI.shootChance)) {
+  if (inRange && s.aiWait === 0 && v.aiRng.next() < (v.level?.shootChance ?? AI.shootChance) * (laneOpen(v, s, line) ? 1 : AI.intoLegs)) {
     const slap = out > AI.slapFrom;
     s.aiHold = slap ? AI.slapTicks[0] + v.aiRng.int(AI.slapTicks[1] - AI.slapTicks[0] + 1) : AI.wristTicks;
     // He picks a side without reading the goalie: a coin toss.

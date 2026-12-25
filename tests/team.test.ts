@@ -329,8 +329,23 @@ describe('5-on-5 test game', () => {
     expect(sim.score[0]).toBeGreaterThan(0);
     expect(sim.score[1]).toBeGreaterThan(0);
     expect(sim.score[0] + sim.score[1]).toBe(sim.goals);
-    // Neither side runs away with it: the two teams play by the same rules.
-    expect(Math.max(...sim.score) / Math.max(1, Math.min(...sim.score))).toBeLessThan(4);
+  });
+
+  it('neither side runs away with it over a dozen different games: the two teams play by the same rules', { timeout: 60000 }, () => {
+    const total = [0, 0];
+    for (let g = 0; g < 12; g++) {
+      const sim = new SkatingSim(cloneTuning());
+      sim.demo = true;
+      sim.setTeams(true, true, 40 + g);
+      for (let i = 0; i < 60 * 900 && sim.match?.phase !== 'final'; i++) {
+        if (sim.match?.phase === 'intermission') sim.advance();
+        sim.step(IDLE);
+      }
+      total[0] = (total[0] ?? 0) + sim.score[0];
+      total[1] = (total[1] ?? 0) + sim.score[1];
+    }
+    expect(Math.min(...total)).toBeGreaterThan(20);
+    expect(Math.max(...total) / Math.min(...total)).toBeLessThan(1.6);
   });
 
   it('holds the computer back at the puck drop, so the player can win it', () => {

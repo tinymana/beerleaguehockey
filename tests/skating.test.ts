@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NO_INPUT, quantize8 } from '../src/match/sim/input';
 import type { SimInput } from '../src/match/sim/input';
 import { SIM_DT, SkatingSim } from '../src/match/sim/skatingSim';
-import { DEFAULT_TUNING, FEEL, TUNING_SPECS, cloneTuning, SHOOT } from '../src/match/sim/tuning';
+import { PUCK, DEFAULT_TUNING, FEEL, TUNING_SPECS, cloneTuning, SHOOT } from '../src/match/sim/tuning';
 
 const UP: SimInput = { moveX: 0, moveY: -1, shoot: false };
 const DOWN: SimInput = { moveX: 0, moveY: 1, shoot: false };
@@ -138,14 +138,15 @@ describe('boards', () => {
     }
   });
 
-  it('rebounds the puck off the side boards, keeping the restitution share of speed', () => {
+  it('rebounds the puck off the side boards, losing more of a hard one', () => {
     const sim = new SkatingSim({ ...cloneTuning(), puckFriction: 0, boardRestitution: 0.5 });
     sim.puck.x = sim.rink.left + 30;
     sim.puck.y = sim.rink.centerY - 150;
     sim.puck.vx = -300;
+    const lively = 0.5 * (1 - (1 - PUCK.hardShare) * (300 / PUCK.hardSpeed));
     const events = [];
     for (let i = 0; i < 30; i++) events.push(...sim.step(NO_INPUT));
-    expect(sim.puck.vx).toBeCloseTo(150, 3);
+    expect(sim.puck.vx).toBeCloseTo(300 * lively, 3);
     expect(sim.puck.x).toBeGreaterThan(sim.rink.left);
     expect(events.some((e) => e.type === 'boards')).toBe(true);
   });

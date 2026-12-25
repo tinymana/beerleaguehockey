@@ -89,9 +89,9 @@ describe('shots (Decision 78)', () => {
 describe('the goal frame (Decision 78)', () => {
   it('scores under the bar, rings the crossbar at its height, and sails over above it', () => {
     expect(kinds(fire({ goalies: false, z: 10 }).events)).toEqual(['goal']);
-    // Thrown so that it arrives level with the bar (it falls about two pixels on the way).
-    expect(kinds(fire({ goalies: false, z: RINK.netFrontHeight / S, vz: 11 }).events)).toEqual(['crossbar']);
-    const over = fire({ goalies: false, z: RINK.netFrontHeight / S + 10, vz: 20 });
+    // Thrown so that it arrives level with the bar (it falls about three pixels on the way).
+    expect(kinds(fire({ goalies: false, z: RINK.netFrontHeight / S, vz: 21 }).events)).toEqual(['crossbar']);
+    const over = fire({ goalies: false, z: RINK.netFrontHeight / S + 10, vz: 30 });
     expect(kinds(over.events)).toEqual(['over']);
     expect(over.sim.goals).toBe(0);
     expect(over.sim.stats.over).toBe(1);

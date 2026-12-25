@@ -12,7 +12,8 @@ import type { Body, RinkEnd, RinkGeometry } from './rink';
 import { Rng } from '../../core/rng';
 import type { Goalie, SaveKind } from './goalie';
 import { GOALIE, makeGoalie, reboundVelocity, resolveShot, stepGoalie } from './goalie';
-import { AIM, FEEL, ONE_TIMER, SHOOT, TEAM } from './tuning';
+import { fly, gather, inNetting, offBoards, offLegs } from './puck';
+import { AIM, FEEL, ONE_TIMER, PUCK, SHOOT, TEAM } from './tuning';
 import { AI, faceoffSpot, roundNet, teamInputs } from './teamAi';
 import type { Role } from './teamAi';
 import { attackDir, attackEnd } from './teamAi';
@@ -139,6 +140,7 @@ export type SimEvent =
   | { type: 'pickup'; team: 0 | 1 }
   | { type: 'pass'; team: 0 | 1 }
   | { type: 'poke'; team: 0 | 1 }
+  | { type: 'block'; skater: number; speed: number }
   | { type: 'whistle'; reason: StopReason }
   | { type: 'drop' }
   | { type: 'draw'; team: 0 | 1 | -1 }
@@ -169,6 +171,13 @@ export class SkatingSim {
   /** The skater a pass was sent to, or -1. */
   passTarget = -1;
   private passTimer = 0;
+  /** Who last shot or passed it. */
+  private sentBy = -1;
+  /** How far the puck on a stick still is from the blade: he draws it in, it does not jump there. */
+  offBlade = { x: 0, y: 0 };
+  /** Which goalie has the puck in his glove or under him (his place in `goalies`), or -1; and which of the two. */
+  caughtBy = -1;
+  caughtHow: 'glove' | 'body' = 'body';
   /** The tick the puck was last dropped, and how many ticks each team's computer skaters take to react to it. */
   dropTick = 0;
   drawDelay: [number, number] = [0, 0];
@@ -366,6 +375,7 @@ export class SkatingSim {
       s.hasPuck = false;
       s.charge = 0;
     }
+    this.caughtBy = -1;
     this.puck.x = this.rink.centerX;
     this.puck.y = this.rink.centerY;
     this.puck.vx = 0;
@@ -700,8 +710,7 @@ export class SkatingSim {
       dirY = input.moveY;
     }
     const mate = this.passMate(s, input);
-    const bx = this.bladeX(s);
-    const by = this.bladeY(s);
+    const { x: bx, y: by } = this.onStick(s);
     if (mate) {
       // Lead him: aim where he will be when the puck gets there.
       const lead = Math.min(TEAM.passLead, Math.hypot(mate.x - bx, mate.y - by) / (TEAM.passSpeed * s.mods.passSpeed));
@@ -726,6 +735,7 @@ export class SkatingSim {
     s.hasPuck = false;
     s.charge = 0;
     s.pickupCooldown = FEEL.pickupCooldown;
+    this.sentBy = s.index;
     this.stats.last = 'Pass';
     if (this.match) this.release = { team: s.team, x: s.x, y: s.y };
     this.passTarget = mate ? mate.index : -1;
@@ -805,8 +815,8 @@ export class SkatingSim {
     const factor = FEEL.minShotFactor + (1 - FEEL.minShotFactor) * power;
     const p = this.puck;
     p.state = 'free';
-    p.x = this.bladeX(s);
-    p.y = this.bladeY(s);
+    // From where it is on his stick; a one-timer from where he meets it.
+    if (!oneTimer) [p.x, p.y] = [this.onStick(s).x, this.onStick(s).y];
     // His shot: harder or softer with his power rating, and it strays a little from his aim with his accuracy.
     const slap = power >= SHOOT.slapThreshold;
     let speed = t.shotVelocity * factor * boost * (slap ? s.mods.slapPower : s.mods.wristPower);
@@ -842,6 +852,7 @@ export class SkatingSim {
     s.charge = 0;
     s.windup = 0;
     s.pickupCooldown = FEEL.pickupCooldown;
+    this.sentBy = s.index;
     s.shotTick = this.tick;
     this.passTarget = -1;
     events.push({ type: 'shot', power, kind, team: s.team, ...(oneTimer ? { oneTimer: true } : {}), ...(fanned ? { fanned: true } : {}) });
@@ -856,8 +867,7 @@ export class SkatingSim {
    * It goes where he is holding if that is toward the net he attacks, otherwise straight at that net.
    */
   private oneTime(s: Skater, events: SimEvent[]): void {
-    const bx = this.bladeX(s);
-    const by = this.bladeY(s);
+    const { x: bx, y: by } = this.puck;
     let dirX = s.aimX;
     let dirY = s.aimY;
     let sideways = s.aimX;
@@ -894,6 +904,7 @@ export class SkatingSim {
       if (had && g.holding === 0 && this.puck.state === 'held') {
         // He drops the puck to his glove side for play to go on.
         const away = g.end === 'top' ? 1 : -1;
+        this.caughtBy = -1;
         this.puck.state = 'free';
         this.puck.x = g.x + g.gloveSide * 6;
         this.puck.y = g.y + away * 6;
@@ -908,6 +919,96 @@ export class SkatingSim {
     }
   }
 
+  /** Where the puck on his stick is: at the blade, or still on its way there. */
+  private onStick(s: Skater): { x: number; y: number } {
+    return { x: this.bladeX(s) + this.offBlade.x, y: this.bladeY(s) + this.offBlade.y };
+  }
+
+  /** The puck is in the net: say so, and let it go on into the twine. */
+  private countGoal(end: RinkEnd, fiveHole: boolean, events: SimEvent[]): void {
+    this.puck.state = 'inNet';
+    this.goals++;
+    if (this.teams && this.match?.phase !== 'shootout') this.score[end === 'top' ? 0 : 1]++;
+    this.stats.goals++;
+    if (fiveHole) this.stats.fiveHole++;
+    this.stats.last = fiveHole ? 'Goal: five-hole' : 'Goal';
+    this.goalTimer = FEEL.goalPause;
+    events.push({ type: 'goal', end, fiveHole });
+  }
+
+  /**
+   * A puck on a stick around a net. It cannot be pulled through the netting, a post or the goalie; brought over the line
+   * between the posts, past him, it is a goal like any other. True if it went in.
+   */
+  private carriedAtNet(s: Skater, wasX: number, wasY: number, events: SimEvent[]): boolean {
+    const p = this.puck;
+    const held = { x: p.x, y: p.y, vx: 0, vy: 0 };
+    for (const end of ['top', 'bottom'] as const) {
+      const line = goalLineY(this.rink, end);
+      const toward = end === 'top' ? -1 : 1;
+      if (Math.abs(p.y - line) > 60) continue;
+      const goalie = this.goalies.find((g) => g.end === end && g.holding === 0);
+      if (goalie) {
+        const wide = GOALIE.halfBody * 0.85;
+        collideWithBox(held, wasX, wasY, FEEL.puckRadius, 0, { left: goalie.x - wide, right: goalie.x + wide, top: goalie.y - 1, bottom: goalie.y + 1 });
+      }
+      const over = (wasY - line) * toward <= 0 && (held.y - line) * toward > 0;
+      const at = over ? wasX + ((held.x - wasX) * (line - wasY)) / (held.y - wasY || 1) : held.x;
+      if (over && Math.abs(at - this.rink.centerX) <= this.rink.mouthHalfWidth - FEEL.puckRadius) {
+        if (goalie && Math.abs(at - goalie.x) <= GOALIE.halfBody) {
+          held.y = line - toward * (FEEL.puckRadius + 0.5);
+          continue;
+        }
+        [p.x, p.y] = [at, line + toward];
+        [p.vx, p.vy] = [s.vx * 0.6, s.vy * 0.6 + toward * 40];
+        s.hasPuck = false;
+        s.charge = 0;
+        s.pickupCooldown = FEEL.pickupCooldown;
+        // Tucked in rather than shot, but it counts as one.
+        this.stats.shots++;
+        if (this.match) this.match.stats[s.team].shots++;
+        this.countGoal(end, false, events);
+        return true;
+      }
+      // The front is open between the posts.
+      const mouth = (wasY - line) * toward <= 0 && !over && Math.abs(held.x - this.rink.centerX) <= this.rink.mouthHalfWidth - FEEL.puckRadius;
+      if (!mouth) collideWithBox(held, wasX, wasY, FEEL.puckRadius, 0, netBox(this.rink, end));
+    }
+    if (held.x !== p.x || held.y !== p.y) {
+      // It stays where it was stopped, and comes back to the blade when there is a way round.
+      [p.x, p.y] = [held.x, held.y];
+      this.offBlade = { x: p.x - this.bladeX(s), y: p.y - this.bladeY(s) };
+      if (Math.hypot(this.offBlade.x, this.offBlade.y) > PUCK.lose) {
+        // He has gone on without it.
+        p.state = 'free';
+        s.hasPuck = false;
+        s.charge = 0;
+        s.pickupCooldown = PUCK.stung;
+      }
+    }
+    return false;
+  }
+
+  /** Play is dead but the puck is not: it runs out along the ice, or drops into the back of the net. */
+  private coast(dt: number): void {
+    const p = this.puck;
+    if (p.state === 'inNet') {
+      inNetting(p, this.rink, p.y < this.rink.centerY ? 'top' : 'bottom', dt);
+      return;
+    }
+    if (p.state !== 'held' || this.caughtBy !== -1) return;
+    fly(p, dt);
+    const slow = Math.exp(-(p.z > 0 ? SHOOT.airDrag : PUCK.dead) * dt);
+    p.vx *= slow;
+    p.vy *= slow;
+    if (Math.hypot(p.vx, p.vy) < 3) p.vx = p.vy = 0;
+    const [wasX, wasY] = [p.x, p.y];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    offBoards(p, this.rink, this.tuning.boardRestitution);
+    for (const end of ['top', 'bottom'] as const) collideWithBox(p, wasX, wasY, FEEL.puckRadius, PUCK.netting, netBox(this.rink, end));
+  }
+
   private stepPuck(dt: number, events: SimEvent[]): void {
     const p = this.puck;
     const t = this.tuning;
@@ -915,6 +1016,7 @@ export class SkatingSim {
     if (p.state === 'held') return;
 
     if (p.state === 'inNet') {
+      this.coast(dt);
       // In a game the goal is followed by a faceoff, run by the match clock.
       if (this.match) return;
       this.goalTimer -= dt;
@@ -925,28 +1027,25 @@ export class SkatingSim {
     const s = this.carrier();
     if (p.state === 'carried' && !s) p.state = 'free';
     if (p.state === 'carried' && s) {
-      p.x = this.bladeX(s);
-      p.y = this.bladeY(s);
+      const [wasX, wasY] = [p.x, p.y];
+      this.offBlade = gather(this.offBlade, dt);
+      const at = this.onStick(s);
+      p.x = at.x;
+      p.y = at.y;
       p.vx = s.vx;
       p.vy = s.vy;
       // The blade cannot poke through the boards.
       collideWithBoards(p, FEEL.puckRadius, 0, this.rink);
       p.vx = s.vx;
       p.vy = s.vy;
+      if (this.carriedAtNet(s, wasX, wasY, events)) return;
       // Free play: the puck comes off on touch. In a game it takes the contact button.
       if (this.teams && !this.match) this.pokeCheck(s, events);
       return;
     }
 
     // Height: a lifted puck flies, falls and lands. The ice only slows it while it is on the ice.
-    if (p.z > 0 || p.vz > 0) {
-      p.z += p.vz * dt;
-      p.vz -= SHOOT.gravity * dt;
-      if (p.z <= 0) {
-        p.z = 0;
-        p.vz = 0;
-      }
-    }
+    fly(p, dt);
     const drag = Math.exp(-(p.z > 0 ? SHOOT.airDrag : t.puckFriction) * dt);
     p.vx *= drag;
     p.vy *= drag;
@@ -963,7 +1062,7 @@ export class SkatingSim {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
 
-    const impact = collideWithBoards(p, FEEL.puckRadius, t.boardRestitution, this.rink);
+    const impact = offBoards(p, this.rink, t.boardRestitution);
     if (impact > 20) events.push({ type: 'boards', speed: impact });
 
     for (const end of ['top', 'bottom'] as const) {
@@ -988,10 +1087,14 @@ export class SkatingSim {
             events.push({ type: 'save', kind: outcome.saved, end });
             this.noteSave(end);
             p.y = goalie.y;
-            p.z = 0;
-            p.vz = 0;
+            // Off the pads or the blocker it drops from where it hit him.
+            p.vz = Math.min(0, p.vz) * 0.4;
             if (outcome.saved === 'glove' || outcome.saved === 'body') {
               p.state = 'held';
+              p.z = 0;
+              p.vz = 0;
+              this.caughtBy = this.goalies.indexOf(goalie);
+              this.caughtHow = outcome.saved;
               p.vx = 0;
               p.vy = 0;
               goalie.holding = GOALIE.holdTime;
@@ -1030,8 +1133,7 @@ export class SkatingSim {
           const v = reboundVelocity(goalie, 'pad', xAtLine - goalie.x, p.vx, p.vy, this.rng);
           p.vx = v.vx;
           p.vy = v.vy;
-          p.z = 0;
-          p.vz = 0;
+          p.vz = Math.min(0, p.vz) * 0.4;
           this.launchTick = this.tick;
           continue;
         }
@@ -1047,19 +1149,8 @@ export class SkatingSim {
           }
         } else if (betweenPosts && p.z < bar - SHOOT.barThickness) {
           const fiveHole = this.stats.last === 'Five-hole';
-          p.state = 'inNet';
-          p.vx = 0;
-          p.vy = 0;
-          p.z = 0;
-          p.vz = 0;
-          p.y = end === 'top' ? line - this.rink.netDepth / 2 : line + this.rink.netDepth / 2;
-          this.goals++;
-          if (this.teams && this.match?.phase !== 'shootout') this.score[end === 'top' ? 0 : 1]++;
-          this.stats.goals++;
-          if (fiveHole) this.stats.fiveHole++;
-          this.stats.last = fiveHole ? 'Goal: five-hole' : 'Goal';
-          this.goalTimer = FEEL.goalPause;
-          events.push({ type: 'goal', end, fiveHole });
+          // It keeps going, into the back of the net.
+          this.countGoal(end, fiveHole, events);
           return;
         } else {
           // Iron: the crossbar if it was between the posts, otherwise a post. The puck comes back out.
@@ -1080,8 +1171,11 @@ export class SkatingSim {
       if (cameFromFront && !crossed && off <= this.rink.netHalfWidth + FEEL.puckRadius) continue;
       // A puck above the frame does not hit the net; once it drops below the back bar it does.
       if (this.overNet && p.z > this.rink.netBackHeight) continue;
-      if (collideWithBox(p, prevX, prevY, FEEL.puckRadius, t.boardRestitution, box)) {
-        events.push({ type: 'boards', speed: Math.hypot(p.vx, p.vy) });
+      const pace = Math.hypot(p.vx, p.vy);
+      if (collideWithBox(p, prevX, prevY, FEEL.puckRadius, PUCK.netting, box)) {
+        // The twine takes the run out of it both ways.
+        [p.vx, p.vy] = [p.vx * 0.7, p.vy * 0.7];
+        if (pace > 40) events.push({ type: 'boards', speed: pace * 0.4 });
       }
     }
     if (p.z === 0) this.overNet = false;
@@ -1119,10 +1213,28 @@ export class SkatingSim {
         return;
       }
     }
+    // Too hard to take, or in the air: it comes off whoever is in the way. It does not go through him.
+    if (!taker || p.z > TEAM.pickupHeight) {
+      for (const k of this.skaters) {
+        // The man who sent it has it on his stick, not in front of his shins.
+        if ((k.index === this.sentBy && k.pickupCooldown > 0) || k.out || k.down > 0 || p.z > PUCK.overHim) continue;
+        const speed = offLegs(p, prevX, prevY, k, FEEL.skaterRadius, dt);
+        if (speed < 1) continue;
+        k.pickupCooldown = Math.max(k.pickupCooldown, PUCK.stung);
+        this.launchTick = this.tick;
+        this.beatGoalie = false;
+        this.throughFiveHole = false;
+        if (this.release && this.release.team !== k.team) this.release = null;
+        this.passTarget = -1;
+        events.push({ type: 'block', skater: k.index, speed });
+        return;
+      }
+    }
     if (taker && (!this.teams || p.z <= TEAM.pickupHeight)) {
       p.state = 'carried';
       p.z = 0;
       p.vz = 0;
+      this.offBlade = { x: p.x - this.bladeX(taker), y: p.y - this.bladeY(taker) };
       taker.hasPuck = true;
       taker.charge = 0;
       taker.possessTick = this.tick;
@@ -1191,13 +1303,8 @@ export class SkatingSim {
       s.checkTime = 0;
       s.checked = false;
     }
-    if (reason !== 'goal') {
-      this.puck.state = 'held';
-      this.puck.vx = 0;
-      this.puck.vy = 0;
-      this.puck.z = 0;
-      this.puck.vz = 0;
-    }
+    // Nobody plays it now, but it does not stop for a whistle: it runs out by itself (`coast`).
+    if (reason !== 'goal') this.puck.state = 'held';
     for (const g of this.goalies) g.holding = 0;
     this.passTarget = -1;
     this.release = null;
@@ -1257,6 +1364,7 @@ export class SkatingSim {
     const p = this.puck;
     [p.x, p.y, p.vx, p.vy, p.z, p.vz] = [m.dot.x, m.dot.y, 0, 0, 0, 0];
     p.state = 'held';
+    this.caughtBy = -1;
     if (this.goalies.length) this.goalies = this.newGoalies();
     this.seen = [];
     this.launchTick = -1;
@@ -1406,6 +1514,7 @@ export class SkatingSim {
         this.stepSkater(s, { moveX: (door.x - s.x) / far, moveY: (door.y - s.y) / far, effort: Math.min(0.8, 0.25 + far / 90), shoot: false }, dt);
       }
       this.separate();
+      this.coast(dt);
       if (running && this.runClock(m, dt, events)) return;
       m.timer -= dt;
       const waiting = gathering && m.reason !== 'start' && m.timer > -MATCH.gather;
@@ -1438,10 +1547,12 @@ export class SkatingSim {
         m.sinceDrop = 0;
         m.aiPress = [this.matchRng.range(MATCH.aiDraw[0], MATCH.aiDraw[1]), this.matchRng.range(MATCH.aiDraw[0], MATCH.aiDraw[1])];
         this.puck.state = 'free';
+        [this.puck.z, this.puck.vz] = [PUCK.dropFrom, -PUCK.dropSpeed];
         events.push({ type: 'drop' });
       }
     } else if (m.phase === 'draw') {
       m.sinceDrop += dt;
+      fly(this.puck, dt, 0.2);
       const wants = (team: 0 | 1): boolean => {
         if (m.sinceDrop < m.locked[team]) return false;
         return team === 0 && !this.demo ? pressed : m.sinceDrop >= m.aiPress[team];
@@ -1643,6 +1754,7 @@ export class SkatingSim {
       s.lock = CONTACT.missLock;
       return;
     }
+    if (o === c && this.tick - o.possessTick < TEAM.pokeGrace / SIM_DT) return;
     if (o === c) {
       // The stick finds his skates, not the puck.
       o.vx *= 0.6;
@@ -1751,6 +1863,8 @@ export class SkatingSim {
     shooter.possessTick = this.tick;
     const p = this.puck;
     p.state = 'carried';
+    this.offBlade = { x: 0, y: 0 };
+    this.caughtBy = -1;
     [p.x, p.y, p.vx, p.vy, p.z, p.vz] = [this.bladeX(shooter), this.bladeY(shooter), 0, 0, 0, 0];
     if (this.goalies.length) this.goalies = this.newGoalies();
     this.seen = [];
@@ -1773,6 +1887,7 @@ export class SkatingSim {
     const dt = SIM_DT;
     if (!so.live) {
       so.timer += dt;
+      this.coast(dt);
       if (so.timer < 0) return;
       const [a, b] = so.results;
       const [ga, gb] = [a.filter(Boolean).length, b.filter(Boolean).length];

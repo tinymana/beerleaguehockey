@@ -34,7 +34,7 @@ export const DEFAULT_TUNING: Readonly<Tuning> = Object.freeze({
   puckFriction: 0.45,
   pickupRadius: 9 * PLAY_SCALE,
   shotVelocity: 560,
-  boardRestitution: 0.65,
+  boardRestitution: 0.42,
   cameraFollow: 6,
   cameraLookahead: 0.35,
   cameraTilt: 0.74,
@@ -60,7 +60,7 @@ export const TUNING_SPECS: readonly TuningSpec[] = [
   { key: 'puckFriction', label: 'Puck friction', unit: '1/s', min: 0, max: 3, step: 0.05, help: 'How quickly a loose puck slows.' },
   { key: 'pickupRadius', label: 'Puck pickup radius', unit: 'px', min: 3, max: 24, step: 0.5, help: 'Distance from the stick blade at which a loose puck is collected.' },
   { key: 'shotVelocity', label: 'Shot velocity', unit: 'px/s', min: 150, max: 1200, step: 10, help: 'Puck speed of a fully wound-up shot.' },
-  { key: 'boardRestitution', label: 'Board restitution', unit: '0-1', min: 0, max: 1, step: 0.05, help: 'Share of speed the puck keeps bouncing off the boards.' },
+  { key: 'boardRestitution', label: 'Board restitution', unit: '0-1', min: 0, max: 1, step: 0.05, help: 'How lively the boards are: the share of its speed into them a soft puck comes back with. A hard one loses more.' },
   { key: 'cameraFollow', label: 'Camera follow', unit: '1/s', min: 1, max: 20, step: 0.5, help: 'How tightly the camera tracks the play.' },
   { key: 'cameraLookahead', label: 'Camera look-ahead', unit: 's', min: 0, max: 1, step: 0.05, help: 'How far the camera leads in the direction of travel.' },
   { key: 'cameraTilt', label: 'Camera tilt', unit: '0.6-1', min: 0.6, max: 1, step: 0.02, help: 'Angle of the overhead camera. 1 looks straight down; lower flattens the view and raises boards and nets. Redraws the rink.' },
@@ -103,9 +103,11 @@ export const SHOOT = {
   releaseHeight: 1,
   /** How fast each shot climbs off the blade. A wrist shot rises; a slap shot stays low. */
   // Lift and gravity shrink with the net, so a shot climbs the same share of the crossbar's height at any scale.
-  wristLift: 90 * PLAY_SCALE,
-  slapLift: 50 * PLAY_SCALE,
-  gravity: 120 * PLAY_SCALE,
+  // Gravity was half of what it is in a real rink, and a missed shot hung in the air for a second and a half. It is close
+  // to real now (a real puck here would fall at 170), with the lift raised so each shot still climbs just as high.
+  wristLift: 123 * PLAY_SCALE,
+  slapLift: 68 * PLAY_SCALE,
+  gravity: 225 * PLAY_SCALE,
   /** Slowing while airborne (the ice slows it far more once it lands). */
   airDrag: 0.15,
   /** Half the thickness of the crossbar, in height. */
@@ -113,6 +115,46 @@ export const SHOOT = {
   ironRestitution: 0.55,
   /** A loose puck faster than this counts as a shot for a goalie's reaction clock. */
   launchSpeed: 150,
+} as const;
+
+/** How the puck behaves when nobody is telling it to (puck.ts). Starting values for hands-on testing. */
+export const PUCK = {
+  /** A puck he has got hold of is drawn in to the blade this quickly (1/s), and never slower than this (px/s). */
+  gather: 15,
+  gatherLeast: 40,
+  /** Caught on the wrong side of a net or a goalie, this far from his blade, and he has lost it (px). */
+  lose: 18,
+  /** Landing: the share of its fall it comes back up with, the slowest skip worth having (px/s), and the speed it keeps along the ice. */
+  bounce: 0.34,
+  skip: 9,
+  landKeep: 0.93,
+  /** Off somebody's legs: what it keeps going square into him, what it keeps brushing past, and how it pops up off the ice. */
+  offLegs: 0.22,
+  graze: 0.7,
+  pop: 0.07,
+  popMost: 32,
+  /**
+   * Off the boards (creative director, Dec 24: "it caroms hard off walls"). They give: the harder it hits, the less of it comes
+   * back, down to this share of `boardRestitution` at this speed into them (px/s) and over. It also rubs along them, losing this
+   * much speed along the wall for what it hit with; and one in the air drops off the glass.
+   */
+  hardShare: 0.5,
+  hardSpeed: 420,
+  rub: 0.16,
+  offGlass: 0.4,
+  /** The outside of the net is string: nothing much comes back off it. */
+  netting: 0.12,
+  /** Higher than this it goes over his shoulder. Seconds before the man it hit can play it. */
+  overHim: 27 * PLAY_SCALE,
+  stung: 0.22,
+  /** In the net: how much the twine throws back, and how quickly it comes to rest on the ice in there (1/s). */
+  twine: 0.1,
+  netFriction: 4,
+  /** After a whistle nobody plays it, and it runs out along the ice (1/s). */
+  dead: 1.5,
+  /** The referee lets go of it from this high at a faceoff, and throws it down this hard. */
+  dropFrom: 6.5,
+  dropSpeed: 18,
 } as const;
 
 /**
