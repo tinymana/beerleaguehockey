@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { BODY, joints } from './pose';
 import type { Joints, Keys, V3 } from './pose';
+import { luma } from './kits';
 import type { Kit } from './kits';
 import { joinGroups } from './model';
 import type { Group, Model } from './model';
@@ -32,6 +33,8 @@ export interface FigureLook {
   width: number;
   tall: number;
   belly: number;
+  /** The number on his back is strips of hockey tape, and there is no name. */
+  taped?: boolean;
 }
 
 /** How many different heads there are. The goalie and the referee have fewer: the nearest one they do have is used. */
@@ -40,6 +43,36 @@ export const HEADS = 6;
 const WHISKERS = 0.6;
 
 // ---- printing
+
+/** Which strips of tape make each figure: top, the two sides of the upper half, the middle, the lower half, the bottom. */
+const STRIPS: Record<string, string> = { 0: 'abcefg', 1: 'cf', 2: 'acdeg', 3: 'acdfg', 4: 'bcdf', 5: 'abdfg', 6: 'abdefg', 7: 'acf', 8: 'abcdefg', 9: 'abcdfg' };
+
+/** A number put on in the parking lot with a roll of tape: black on a white sweater, white on any other. No two strips are straight. */
+function tapeNumber(g: CanvasRenderingContext2D, number: string, dark: boolean): void {
+  let roll = Number(number) * 7919 + 13;
+  const dice = (): number => (roll = (roll * 16807 + 7) % 2147483647) / 2147483647;
+  const wide = number.length > 1 ? 150 : 190;
+  [...number].forEach((d, i) => {
+    const x = 256 + (i - (number.length - 1) / 2) * (wide + 62);
+    const [l, r, t, m, b] = [x - wide / 2, x + wide / 2, 110, 278, 446];
+    const at: Record<string, [number, number, number, number]> = { a: [l, t, r, t], b: [l, t, l, m], c: [r, t, r, m], d: [l, m, r, m], e: [l, m, l, b], f: [r, m, r, b], g: [l, b, r, b] };
+    for (const s of STRIPS[d] ?? '') {
+      const [x0, y0, x1, y1] = at[s] as [number, number, number, number];
+      const off = (): number => (dice() - 0.5) * 20;
+      g.strokeStyle = dice() < 0.5 ? (dark ? '#17181a' : '#efece2') : dark ? '#24262a' : '#e2ddcf';
+      g.lineWidth = 42;
+      g.lineCap = 'butt';
+      g.beginPath();
+      g.moveTo(x0 + off(), y0 + off());
+      g.lineTo(x1 + off(), y1 + off());
+      g.stroke();
+      // The edge of the roll, and where it has started to lift.
+      g.strokeStyle = 'rgba(60,56,48,0.35)';
+      g.lineWidth = 2;
+      g.stroke();
+    }
+  });
+}
 
 const css = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
 export const LETTERS = '"Barlow Condensed", "Arial Narrow", Impact, sans-serif';
@@ -69,13 +102,19 @@ function printing(look: FigureLook): THREE.CanvasTexture {
       g.restore();
     };
     if (look.kind !== 'referee') {
-      put(look.name.toUpperCase(), 256, 92, 88, 400, 0);
-      put(look.number, 256, 452, 420, 400, 22, 1.12);
+      if (look.taped) tapeNumber(g, look.number, luma(look.kit.jersey) > 0.6);
+      else {
+        put(look.name.toUpperCase(), 256, 92, 88, 400, 0);
+        put(look.number, 256, 452, 420, 400, 22, 1.12);
+      }
       // The crest: a word across the chest, tilted up like old rec-league lettering.
       g.save();
       g.translate(256, 790);
       g.transform(1, -0.14, 0, 1, 0, 0);
-      put(look.crest.toUpperCase(), 0, 0, 200, 372, 16, 1.2);
+      // Two words go one over the other, the second one big.
+      const words = look.crest.toUpperCase().split(' ');
+      if (words.length > 1) put(words.slice(0, -1).join(' '), -30, -136, 104, 300, 10, 1.2);
+      put(words[words.length - 1] ?? '', 0, 0, words.length > 1 ? 156 : 200, 372, 16, 1.2);
       g.fillStyle = css(look.kit.number);
       g.fillRect(-150, 26, 300, 12);
       g.restore();
@@ -142,6 +181,8 @@ uniform vec2 uFinish[ 25 ];
 uniform vec3 uTrim;
 uniform vec3 uAccent;
 uniform float uBeard;
+uniform vec3 uSock2;
+uniform float uSweat;
 uniform float uStripes;
 uniform float uPlain;
 uniform sampler2D uPrint;
@@ -198,6 +239,12 @@ vec3 dress() {
         if ( q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 ) ink = texture2D( uPrint, vec2( q.x, q.y * 0.5 ) );
       }
       c = mix( c, ink.rgb / max( ink.a, 0.001 ), ink.a );
+      // Third period: a dark bib down the front, a bigger one down the back, and it is all coming from the neck.
+      float wet = uSweat * ( 0.75 + 0.5 * texture2D( uWeave, p / 6.0 + 0.4 ).b );
+      float reach = mix( 7.6, vMat == 1 ? 0.6 : 2.6, wet );
+      float bib = smoothstep( reach - 0.2, reach + 0.7, p.y - abs( p.x ) * ( vMat == 1 ? 0.75 : 1.25 ) );
+      bib = max( bib, wet * smoothstep( 1.9, 3.1, abs( p.x ) ) * smoothstep( 3.6, 5.2, p.y ) );
+      c *= 1.0 - 0.66 * min( 1.0, uSweat * 1.5 ) * bib;
     }
   } else if ( vMat == 2 ) {
     if ( uStripes > 0.5 ) {
@@ -215,6 +262,7 @@ vec3 dress() {
   } else if ( vMat == 3 ) {
     c = mix( c, uTrim, band( 1.22, 1.62, p.x ) * 0.92 );
   } else if ( vMat == 4 ) {
+    if ( vRest.x < 0.0 ) c = uSock2;
     c = mix( c, uTrim, band( 1.55, 2.95, p.y ) );
     c = mix( c, uAccent, band( 1.92, 2.58, p.y ) );
     // Clear tape round the shin pads.
@@ -269,6 +317,9 @@ export interface Uniforms {
   uTrim: { value: THREE.Color };
   uAccent: { value: THREE.Color };
   uBeard: { value: number };
+  uSock2: { value: THREE.Color };
+  /** How far the sweat has got, 0 to 1. */
+  uSweat: { value: number };
   uStripes: { value: number };
   /** 1 for things with no print on them: the ice machine. */
   uPlain: { value: number };
@@ -516,12 +567,14 @@ export class Figure {
       uTrim: { value: new THREE.Color(look.kit.trim) },
       uAccent: { value: new THREE.Color(look.kit.accent) },
       uBeard: { value: look.beard },
+      uSock2: { value: new THREE.Color(look.kit.sock2 ?? look.kit.socks) },
+      uSweat: { value: 0 },
       uStripes: { value: look.kind === 'referee' ? 1 : 0 },
       uPlain: { value: 0 },
       uPrint: { value: print },
       uTime: { value: 0 },
       uFlap: { value: 0 },
-      uBelly: { value: look.belly * 1.5 },
+      uBelly: { value: look.belly * 2.1 },
       uWeave: { value: weaveTile() },
       uArm: { value: sleeveMiddle(main) },
     };
@@ -574,6 +627,11 @@ export class Figure {
     this.bones.forEach((b, i) => b.matrix.copy(this.frames[i] as THREE.Matrix4));
     this.uniforms.uTime.value = time;
     this.uniforms.uFlap.value = flap;
+  }
+
+  /** How wet his shirt is by now, 0 to 1. */
+  sweat(k: number): void {
+    this.uniforms.uSweat.value = k;
   }
 
   /** Which copy is drawn: the fine one up close, the plain one from the stands. Either way the plain one throws the shadow. */

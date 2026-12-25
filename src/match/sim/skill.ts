@@ -41,9 +41,9 @@ export interface LevelRules {
 }
 
 export const LEVELS: Readonly<Record<SkillLevel, LevelRules>> = {
-  bronze: { id: 'bronze', label: 'Bronze', shift: -16, mismatch: 17, oddGear: 0.6, goalieShift: -26, pace: 0.92, rough: 0.01, checkWait: [70, 60], passChance: 0.06, shootChance: 0.1, wild: 2.9, pullUp: 0, swarm: 0.45, burst: 0, jar: 0.3, bodyCalls: 1 },
-  silver: { id: 'silver', label: 'Silver', shift: 0, mismatch: 9, oddGear: 0.25, goalieShift: -4, pace: 1, rough: 0.05, checkWait: [16, 22], passChance: 0.12, shootChance: 0.115, wild: 1.7, pullUp: 0.008, swarm: 0.1, burst: 0.006, jar: 0.18, bodyCalls: 1 },
-  gold: { id: 'gold', label: 'Gold', shift: 26, mismatch: 3, oddGear: 0, goalieShift: 40, pace: 1.06, rough: 0.4, checkWait: [9, 12], passChance: 0.2, shootChance: 0.12, wild: 1.2, pullUp: 0.012, swarm: 0, burst: 0.015, jar: 0.4, bodyCalls: 0.55 },
+  bronze: { id: 'bronze', label: 'Bronze', shift: -16, mismatch: 17, oddGear: 0.9, goalieShift: -26, pace: 0.92, rough: 0.01, checkWait: [70, 60], passChance: 0.06, shootChance: 0.1, wild: 2.9, pullUp: 0, swarm: 0.45, burst: 0, jar: 0.3, bodyCalls: 1 },
+  silver: { id: 'silver', label: 'Silver', shift: 0, mismatch: 9, oddGear: 0.7, goalieShift: -4, pace: 1, rough: 0.05, checkWait: [16, 22], passChance: 0.12, shootChance: 0.115, wild: 1.7, pullUp: 0.008, swarm: 0.1, burst: 0.006, jar: 0.18, bodyCalls: 1 },
+  gold: { id: 'gold', label: 'Gold', shift: 26, mismatch: 3, oddGear: 0.2, goalieShift: 40, pace: 1.06, rough: 0.4, checkWait: [9, 12], passChance: 0.2, shootChance: 0.12, wild: 1.2, pullUp: 0.012, swarm: 0, burst: 0.015, jar: 0.4, bodyCalls: 0.55 },
 };
 
 /** One skater's own skill, 1 to 99. */

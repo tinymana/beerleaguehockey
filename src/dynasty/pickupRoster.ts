@@ -20,6 +20,8 @@ export interface RosterPlayer {
   ratings: Ratings;
   /** The created player's id, when this place is his. */
   createdId?: number;
+  /** How old he is, where the game keeps count (a season). */
+  age?: number;
 }
 
 export const PICKUP_ROSTER = {

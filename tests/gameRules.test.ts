@@ -10,7 +10,7 @@ afterEach(() => {
 
 describe('Options: the Pick-Up rules (Decision 96)', () => {
   it('the standard rules are the rulings: 3:00 periods, icing, offside and penalties on, 2:00 overtime three on three', () => {
-    expect(DEFAULT_RULES).toEqual({ periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, picture: 0, sound: true, lefty: false });
+    expect(DEFAULT_RULES).toEqual({ periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, picture: 0, sound: true, chirps: true, lefty: false });
     expect([MATCH.periodSeconds, MATCH.overtimeSeconds, MATCH.overtimeSkaters]).toEqual([180, 120, 3]);
     for (const row of RULE_ROWS) expect(row.choices, row.key).toContain(DEFAULT_RULES[row.key]);
     expect(isDefault({ ...DEFAULT_RULES })).toBe(true);
@@ -40,7 +40,7 @@ describe('Options: the Pick-Up rules (Decision 96)', () => {
     expect(parseRules('not json')).toEqual(DEFAULT_RULES);
     expect(parseRules('[1,2]')).toEqual(DEFAULT_RULES);
     expect(parseRules(JSON.stringify({ periodSeconds: 7, icing: 'no', offside: false, overtimeSkaters: 5, extra: 1 }))).toEqual({ ...DEFAULT_RULES, offside: false, overtimeSkaters: 5 });
-    const custom = { periodSeconds: 60, icing: false, offside: false, penalties: false, overtimeSeconds: 0, overtimeSkaters: 4, level: 2, view3d: false, picture: 2, sound: false, lefty: true };
+    const custom = { periodSeconds: 60, icing: false, offside: false, penalties: false, overtimeSeconds: 0, overtimeSkaters: 4, level: 2, view3d: false, picture: 2, sound: false, chirps: false, lefty: true };
     expect(parseRules(JSON.stringify(custom))).toEqual(custom);
   });
 

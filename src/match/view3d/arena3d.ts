@@ -140,7 +140,9 @@ function boardsPicture(seed: number): HTMLCanvasElement {
     { back: '#15171b', draw: (x, w) => { g.fillStyle = '#d6a532'; g.fillRect(x - w * 0.46, 44, 10, 120); say('LAST CALL TAP ROOM', x + 12, w * 0.92, '#e8dcc0', 84, `600 88px ${LETTERS}`); } },
     { back: '#b51f2d', draw: (x, w) => say('BEER LEAGUE HOCKEY', x, w, '#f6f6f6', 92, `800 96px ${LETTERS}`) },
     { back: '#f1f2f2', draw: (x, w) => { say('SHARP EDGE', x, w, '#14181f', 84, `800 96px ${LETTERS}`, -14); say('SKATES & SHARPENING', x, w * 0.8, '#1d63a8', 36, `600 38px ${LETTERS}`, 50); } },
-    { back: '#d9781c', draw: (x, w) => say('BENDER AUTO BODY', x, w, '#15171b', 92, `800 96px ${LETTERS}`) },
+    { back: '#d9781c', draw: (x, w) => { say('BENDER AUTO BODY', x, w, '#15171b', 80, `800 92px ${LETTERS}`, -16); say('WE HAVE SEEN YOU PARK', x, w * 0.8, '#15171b', 34, `600 36px ${LETTERS}`, 50); } },
+    { back: '#f1f2f2', draw: (x, w) => { say('PUCK FALLS URGENT CARE', x, w, '#1f6d8c', 78, `800 88px ${LETTERS}`, -16); say('SEE YOU TUESDAY', x, w * 0.66, '#b3202e', 36, `600 38px ${LETTERS}`, 50); } },
+    { back: '#1d4a2c', draw: (x, w) => { say("GARY'S KNEE BRACES", x, w, '#f0ead2', 80, `800 92px ${LETTERS}`, -16); say('BUY ONE. YOU WILL NEED THE OTHER.', x, w * 0.94, '#e0b63a', 32, `600 34px ${LETTERS}`, 50); } },
   ];
   function say(text: string, x: number, w: number, ink: string, size: number, font: string, dy = 0): void {
     g.font = font;
@@ -496,7 +498,14 @@ export class Arena3D {
     net.renderOrder = 6;
     net.name = 'twine';
     // The white skirt round the foot of it.
-    group.add(post, frame, net);
+    // Where a goalie keeps his water. It is a tallboy, and it has a friend.
+    const y = h - 0.7;
+    const tall = (x: number, z: number, lean = 0): THREE.BufferGeometry => new THREE.CylinderGeometry(0.95, 0.95, 3.6, 14).translate(0, 1.8, 0).rotateZ(lean).translate(x, y, z * back);
+    const rims = [[-2.2, 0], [0.4, 0]].map(([x = 0]) => new THREE.CylinderGeometry(0.8, 0.95, 0.35, 14).translate(x, y + 3.7, d * 0.24 * back));
+    const cans = new THREE.Mesh(this.keep(merge([tall(-2.2, d * 0.24), tall(0.4, d * 0.24)])), this.keep(matt(end === 'top' ? 0xd8a01e : 0xb4202a, 0.28, { metalness: 0.7, envMapIntensity: 1.3 })));
+    const lids = new THREE.Mesh(this.keep(merge(rims)), this.keep(matt(0xd5dade, 0.25, { metalness: 0.8 })));
+    cans.castShadow = !this.options.light;
+    group.add(post, frame, net, cans, lids);
     this.root.add(group);
     return group;
   }
@@ -550,6 +559,57 @@ export class Arena3D {
     this.mesh(merge(plastic), matt(0xd9dde0, 0.45, { envMapIntensity: 0.6 }), true);
     caps.forEach((p, i) => this.mesh(merge(p), matt(this.colours[i as 0 | 1], 0.42)));
     this.mesh(merge(bottles), matt(0xe6e9ea, 0.3));
+    this.beers();
+  }
+
+  /**
+   * What is really on a beer league bench (creative director, Dec 25). A cooler, cans along the ledge, empties on the
+   * floor, and a man or two who got tired in the warm-up. The sign says no. No brand is real, or even written down.
+   */
+  private beers(): void {
+    const rng = new Rng(1045).fork('beer');
+    const half = (this.rink.right - this.rink.left) / 2;
+    const cans: THREE.Matrix4[] = [];
+    const tins: number[] = [];
+    const q = new THREE.Quaternion();
+    const put = (x: number, y: number, z: number, lying = false): void => {
+      q.setFromEuler(new THREE.Euler(lying ? Math.PI / 2 : 0, rng.next() * 6, 0, 'YXZ'));
+      cans.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y + (lying ? 0.62 : 1.05), z), q.clone(), new THREE.Vector3(1, 1, 1)));
+      tins.push([0xd8a01e, 0xc9ced3, 0xb4202a, 0x2a6a3c, 0xd8a01e][rng.int(5)] as number);
+    };
+    const lids: THREE.BufferGeometry[] = [];
+    const tubs: THREE.BufferGeometry[][] = [[], []];
+    const ice: THREE.BufferGeometry[] = [];
+    for (const team of [0, 1] as const) {
+      const side = team === 0 ? -1 : 1;
+      const x = side * (half + 12.5);
+      // Along the ledge, a can beside every other bottle; and in the box, because it is two whole minutes.
+      for (let i = 0; i < 9; i++) if (rng.next() < 0.72) put(side * (half + 2.6), BOARDS + 0.1, -46 + i * 11.5 + rng.range(-2, 2));
+      const box = this.penaltySeat(team, 0).z;
+      put(side * (half + 2.6), BOARDS + 0.1, box + 3);
+      for (let i = 0; i < 7; i++) put(x + rng.range(-6, 6), 0.8, rng.range(-48, 48), rng.next() < 0.6);
+      // The cooler, lid off, cans standing in the ice.
+      const z = 40;
+      const tub = tubs[team] as THREE.BufferGeometry[];
+      tub.push(block(9.5, 6.4, 0.9, x, 4.1, z - 7, 0.2), block(9.5, 6.4, 0.9, x, 4.1, z + 7, 0.2), block(0.9, 6.4, 14, x - 4.4, 4.1, z, 0.2), block(0.9, 6.4, 14, x + 4.4, 4.1, z, 0.2));
+      ice.push(new THREE.BoxGeometry(8, 0.8, 13).translate(x, 5.6, z));
+      lids.push(block(10.2, 1.1, 15, 0, 0, 0, 0.3).rotateZ(side * 1.25).translate(x + side * 7.4, 5.2, z + 1));
+      for (let i = 0; i < 9; i++) put(x + rng.range(-3, 3), 5.4, z - 5 + (i % 5) * 2.5 + rng.range(-0.5, 0.5));
+    }
+    const can = this.keep(new THREE.CylinderGeometry(0.62, 0.62, 2.1, 10));
+    const tin = new THREE.InstancedMesh(can, this.keep(matt(0xffffff, 0.28, { metalness: 0.75, envMapIntensity: 1.3 })), cans.length);
+    const c = new THREE.Color();
+    cans.forEach((m, i) => {
+      tin.setMatrixAt(i, m);
+      tin.setColorAt(i, c.setHex(tins[i] as number));
+    });
+    tin.frustumCulled = false;
+    this.junk.push(tin);
+    this.root.add(tin);
+    this.mesh(merge(tubs[0] as THREE.BufferGeometry[]), matt(0xb3202a, 0.45), true);
+    this.mesh(merge(tubs[1] as THREE.BufferGeometry[]), matt(0x1c4f9c, 0.45), true);
+    this.mesh(merge(lids), matt(0xf0f2f3, 0.4), true);
+    this.mesh(merge(ice), matt(0xdbe8f0, 0.25));
   }
 
   /**
@@ -654,7 +714,8 @@ export class Arena3D {
     sign(board([['SKATE RENTAL', 0.36, '#ffffff'], ['$4   ALL SIZES', 0.28, '#ffd34d']], '#17386f'), 38, 13, 70, 41);
     const side = (this.rink.right - this.rink.left) / 2 + ROOM.side - 0.6;
     sign(board([['WELCOME TO', 0.2, '#ffd34d'], ['PUBLIC SKATE', 0.34, '#ffffff'], ['PLEASE SKATE THE SAME WAY ROUND', 0.13, '#ffffff']], '#8f1822'), 70, 26, -side, 44, [-120, Math.PI / 2]);
-    sign(board([['HELMETS SAVE HEADS', 0.34, '#1a2230'], ['ASK AT THE COUNTER', 0.24, '#1a2230']], '#ffd34d'), 60, 17, -side, 42, [60, Math.PI / 2]);
+    sign(board([['NO BEER ON THE BENCH', 0.36, '#b01f2c'], ['WE MEAN IT THIS TIME', 0.24, '#1a2230']], '#ffd34d'), 74, 20, -side, 42, [22, Math.PI / 2]);
+    sign(board([['MEN’S LEAGUE  TUE 10:45 PM', 0.3, '#ffffff'], ['LEAGUE FEES ARE DUE.  YES, YOU, GARY.', 0.2, '#ffd34d']], '#17386f'), 84, 19, side, 43, [54, -Math.PI / 2]);
     sign(board([['SNACK BAR', 0.44, '#ffffff'], ['FRIES   COFFEE   HOT CHOCOLATE', 0.2, '#ffd34d']], '#1f5a3a'), 62, 18, side, 44, [-40, -Math.PI / 2]);
     // Banners from years nobody will let go of.
     ['CHAMPIONS 1987', 'FINALISTS 1994', 'CHAMPIONS 2003', 'MOST SPORTSMANLIKE 2011'].forEach((t, i) => {

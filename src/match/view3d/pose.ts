@@ -80,6 +80,12 @@ export interface SkaterLook {
   gaze: number;
   /** Something of his own, 0 to 1, so no two stand quite alike. */
   self: number;
+  /** How he carries himself, each 0 to 1: bolt upright, bent over, feet far apart, ankles falling in. */
+  form?: { stiff: number; hunch: number; wide: number; knock: number };
+  /** Out of breath, 0 to 1: it shows in how he skates. */
+  puff?: number;
+  /** Stopped, and folded in half over his stick getting it back, 0 to 1. */
+  winded?: number;
 }
 
 const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -211,11 +217,13 @@ export function skaterKeys(s: SkaterLook): Keys {
   const speed = Math.min(1.2, s.speed);
   const h = s.hand;
   const { cycle } = s;
+  const { stiff, hunch, wide, knock } = s.form ?? { stiff: 0, hunch: 0, wide: 0, knock: 0 };
+  const puff = clamp01(s.puff ?? 0);
   const stop = clamp01(Math.abs(s.slide));
   const going = clamp01(s.drive) * (1 - stop) * (1 - smooth(s.charge * 3) * 0.8);
-  const long = going * (0.38 + 0.62 * good) * (s.bursting ? 1.12 : 1);
+  const long = going * (0.38 + 0.62 * good) * (s.bursting ? 1.12 : 1) * (1 - 0.32 * stiff) * (1 - 0.24 * puff);
   const breath = Math.sin(s.time * 1.9 + s.self * 6) * 0.08;
-  const crouch = (0.8 + good * 1.7) * clamp01(0.45 + speed * 0.8) + (s.bursting ? 0.5 : 0) + s.self * 0.5;
+  const crouch = (0.8 + good * 1.7) * clamp01(0.45 + speed * 0.8) + (s.bursting ? 0.5 : 0) + s.self * 0.5 - 1.5 * stiff + 0.5 * hunch - 0.5 * puff;
   const phase = cycle * Math.PI * 2;
 
   // ---- legs and hips
@@ -238,12 +246,15 @@ export function skaterKeys(s: SkaterLook): Keys {
   }
   // Coasting: one skate a little ahead of the other, weight over both.
   const ahead = (s.self > 0.5 ? 1 : -1) * 0.9;
-  const width = 1.9 + 0.5 * (1 - good) + 0.5 * s.self;
+  const width = 1.9 + 0.5 * (1 - good) + 0.5 * s.self + 1.3 * wide + 0.7 * knock;
   const glide: [V3, V3] = [[width, BODY.ankle, 0.3 + ahead], [-width, BODY.ankle, 0.3 - ahead]];
   const feet: [V3, V3] = [mix(glide[0], a.foot, going), mix(glide[1], b.foot, going)];
+  // Feet apart, to be safe, stays apart while he strides.
+  feet[0][0] += 0.9 * wide * going;
+  feet[1][0] -= 0.9 * wide * going;
   const toes: [V3, V3] = [mix([0.18, 0, 1], a.toe, going), mix([-0.18, 0, 1], b.toe, going)];
   const sway = -Math.sin(phase + 0.5) * long * (1 - over * 0.7) * (1 - s.backing * 0.5);
-  let bow = 0.42 + good * 0.24 * speed + 0.12 * going + (s.bursting ? 0.1 : 0) + s.self * 0.06;
+  let bow = 0.42 + good * 0.24 * speed + 0.12 * going + (s.bursting ? 0.1 : 0) + s.self * 0.06 - 0.26 * stiff + 0.3 * hunch + 0.14 * puff;
   // Going backwards he sits down into it with his chest up.
   bow -= 0.2 * s.backing * bow;
   // Up and down with each push, a little: down as he loads the leg, up as it straightens.
@@ -353,9 +364,25 @@ export function skaterKeys(s: SkaterLook): Keys {
   }
   const eyes = Math.max(-1.15, Math.min(1.15, s.gaze));
   let keys: Keys = {
-    pelvis, neck, twist, look: [Math.sin(eyes), -0.22, Math.cos(eyes)],
-    feet, toes, hands: held.hands, thumbs: held.thumbs, poles: KNEES, heel, shaft, blade,
+    pelvis, neck, twist, look: [Math.sin(eyes), -0.22 - 0.3 * puff, Math.cos(eyes)],
+    feet, toes, hands: held.hands, thumbs: held.thumbs, poles: knock > 0 ? [[0.28 - 1.3 * knock, 0.15, 1], [-0.28 + 1.3 * knock, 0.15, 1]] : KNEES, heel, shaft, blade,
   };
+
+  const spent = clamp01(s.winded ?? 0) * (1 - stop);
+  if (spent > 0 && s.down <= 0) {
+    // Nothing left. Either folded over with the stick across his knees, or hanging off the top of it like a coat.
+    const heave = Math.sin(s.time * 4.4 + s.self * 6);
+    const hang = s.self > 0.62;
+    const p: V3 = [0, 10.7 + heave * 0.12, -2.9];
+    const across: V3 = hang ? [h * 0.4, 0.45, 6.4] : [h * 12.4, 7.7 + heave * 0.12, 3.5];
+    const lie: V3 = hang ? [-h * 0.5, 14.4, -1.1] : [-h * 14, 0.4, 0];
+    const hold = hang ? grip(across, lie, h, 15.4, 14.1) : grip(across, lie, h, 15.4, 9.4);
+    keys = blend(keys, {
+      ...keys, pelvis: p, neck: neckOf(p, (hang ? 0.62 : 1.02) + heave * 0.05, 0), twist: 0, look: [Math.sin(eyes) * 0.4, hang ? -0.5 : -0.75, 0.7],
+      feet: [[2.9, BODY.ankle, 0.4], [-2.9, BODY.ankle, -0.1]], toes: [[0.25, 0, 1], [-0.25, 0, 1]],
+      hands: hold.hands, thumbs: hold.thumbs, heel: across, shaft: lie, blade: hang ? [h * 0.6, 0, 0.8] : [0, 0.1, 1],
+    }, smooth(spent));
+  }
 
   if (s.wobble > 0 && s.down <= 0) {
     // Arms out, hips the other way, one skate off the ice: he saves it.
@@ -455,7 +482,7 @@ function leaning(k: Keys, angle: number): Keys {
   };
 }
 
-export type GoalieLook = { time: number; pose: 'ready' | 'shuffle' | 'glove' | 'blocker' | 'pad' | 'cover'; /** 0 to 1 into the save. */ k: number; slide: number; /** Which side the puck went: 1 his left. */ side: 1 | -1; gaze: number };
+export type GoalieLook = { time: number; pose: 'ready' | 'shuffle' | 'glove' | 'blocker' | 'pad' | 'cover' | 'idle'; /** 0 to 1 into the save. */ k: number; slide: number; /** Which side the puck went: 1 his left. */ side: 1 | -1; gaze: number };
 
 /** He catches with his left hand and holds the stick in his right. */
 export function goalieKeys(g: GoalieLook): Keys {
@@ -473,6 +500,16 @@ export function goalieKeys(g: GoalieLook): Keys {
     heel: [-1.9, 0.45, 7.6], shaft: [-4.4, 13.5, -4.2], blade: [0.97, 0, 0.2],
   };
   if (g.pose === 'ready' || g.pose === 'shuffle') return ready;
+  if (g.pose === 'idle') {
+    // It is all happening at the other end. He stands up straight, puts a glove on his hip and thinks about wings.
+    const p: V3 = [0.5 + Math.sin(g.time * 0.5) * 0.3, 12.2, -1.2];
+    return {
+      ...ready, pelvis: p, neck: at(p, 0.06, -0.05), look: [Math.sin(eyes) * 0.6 + Math.sin(g.time * 0.31) * 0.35, 0.02, 1],
+      feet: [[2.7, BODY.ankle, 0.6], [-2.5, BODY.ankle, -0.4]], toes: [[0.4, 0, 1], [-0.3, 0, 1]],
+      hands: [[4.6, 12.0, -0.6], [-5.2, 11.4, 3.0]], thumbs: [[-0.6, 0.7, 0.2], [-0.1, 1, -0.1]],
+      heel: [-3.6, 0.45, 5.4], shaft: [-2.4, 13.8, -2.8], blade: [0.97, 0, 0.2],
+    };
+  }
   const k = smooth(g.k);
   const s = g.side;
   const p1: V3 = [s * 0.4, 6.4, -2.2];

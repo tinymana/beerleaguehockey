@@ -141,6 +141,13 @@ class Sound {
     });
   }
 
+  /** Somebody opens one: the crack, the hiss, and the first of it going down. */
+  can(delay = 0): void {
+    this.hiss(3800, 1.6, 0.05, 0.5, 'bandpass', delay);
+    this.tone(1900, 0.03, 0.1, 'square', 900, delay);
+    this.hiss(6200, 0.6, 0.55, 0.16, 'highpass', delay + 0.05);
+  }
+
   event(e: SimEvent): void {
     if (!this.on || !this.ctx) return;
     if (e.type === 'shot') {
@@ -184,9 +191,13 @@ class Sound {
     else if (e.type === 'whistle' && e.reason !== 'goal' && e.reason !== 'start' && e.reason !== 'period') this.whistle();
     else if (e.type === 'goal') {
       this.horn();
+      this.can(2.3);
       this.crowdLevel = 1.5;
-    } else if (e.type === 'period' || e.type === 'final') this.horn();
-    else if (e.type === 'drop') this.hiss(1500, 2, 0.05, 0.25);
+    } else if (e.type === 'period' || e.type === 'final') {
+      this.horn();
+      for (let i = 0; i < 3; i++) this.can(1.9 + i * 0.45);
+    }
+    if (e.type === 'drop') this.hiss(1500, 2, 0.05, 0.25);
   }
 }
 

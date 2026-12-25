@@ -24,7 +24,7 @@ export function gameSides(state: SeasonState, game: SeasonGame): GameSides {
   // Each skater plays by his ratings as developed so far this season.
   const card = (t: SeasonTeam, place: number): RosterPlayer => {
     const p = t.players[place] as SeasonTeam['players'][number];
-    return { number: p.number, first: p.first, last: p.last, face: p.face, ratings: ratingsNow(state, t.id, place), ...(p.createdId !== undefined ? { createdId: p.createdId } : {}) };
+    return { number: p.number, first: p.first, last: p.last, face: p.face, ratings: ratingsNow(state, t.id, place), age: p.age, ...(p.createdId !== undefined ? { createdId: p.createdId } : {}) };
   };
   const skaters = (t: SeasonTeam): RosterPlayer[] => Array.from({ length: SEASON.skaters }, (_, place) => card(t, place));
   const goalie = (t: SeasonTeam): RosterPlayer => card(t, SEASON.skaters);

@@ -63,7 +63,7 @@ describe('skating by skill (Decision 107)', () => {
     }
     expect(LEVELS.bronze.mismatch).toBeGreaterThan(LEVELS.silver.mismatch);
     expect(LEVELS.silver.mismatch).toBeGreaterThan(LEVELS.gold.mismatch);
-    expect(LEVELS.gold.oddGear).toBe(0);
+    expect(LEVELS.gold.oddGear).toBeLessThanOrEqual(0.2);
     // Never off the scale.
     expect(atLevel({ passing: 5 }, -40)).toEqual({ passing: 2 });
     expect(atLevel({ passing: 95 }, 40)).toEqual({ passing: 99 });

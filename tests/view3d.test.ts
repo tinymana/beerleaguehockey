@@ -48,7 +48,17 @@ describe('the 2.5D view (Decision 108)', () => {
     const [home] = kitsFor(...PICKUP_COLOURS);
     expect(mismatched(home, 0, () => 0.5)).toEqual(home);
     const odd = mismatched(home, 1, () => 0.4);
-    expect([odd.jersey, odd.trim, odd.number]).toEqual([home.jersey, home.trim, home.number]);
+    expect([odd.trim, odd.number]).toEqual([home.trim, home.number]);
+    // Washed two hundred times, but still plainly the same shirt; and a white one stays white.
+    let roll = 5;
+    const dice = (): number => (roll = (roll * 16807) % 2147483647) / 2147483647;
+    for (const a of colours) for (const b of colours) {
+      if (a === b) continue;
+      const kits = kitsFor(a, b);
+      const worn = kits.map((k) => mismatched(k, 1, dice));
+      worn.forEach((k, i) => expect(apart(k.jersey, (kits[i] as { jersey: number }).jersey)).toBeLessThan(0.28));
+      expect(apart((worn[0] as { jersey: number }).jersey, (worn[1] as { jersey: number }).jersey)).toBeGreaterThan(0.35);
+    }
     expect(odd.helmet).not.toBe(home.helmet);
   });
 

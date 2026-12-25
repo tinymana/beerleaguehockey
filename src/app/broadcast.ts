@@ -1,14 +1,15 @@
 /**
  * The television graphics over the 2.5D rink: scorebug, name straps, goal and penalty cards, intermission and final
- * panels. Page elements, sharp at any size, laid over the picture; sizes are in shares of the picture, bigger on a
+ * panels, and what the players shout, over their heads. The channel is the town's own: one camera, one man called Doug,
+ * and a title machine from 1994 (GAME_DESIGN.md: "a public-access-style broadcast voice in text"; Dec 25). Page elements, sharp at any size, laid over the picture; sizes are in shares of the picture, bigger on a
  * phone (broadcast.css). The overhead (Classic) rink keeps the pixel-font screens. Temporary design,
  * for the creative director's approval (Decision 111).
  */
 import type { BugState } from './hud';
 
 export interface TvPlate { number: string; name: string; detail: string; /** 0 to 1: how ready the next burst is. */ burst: number; charge: number }
-export interface TvCard { kind: 'goal' | 'penalty'; team: 0 | 1; head: string; name: string; detail: string; foot: string; /** Roster place, for the picture. */ index: number }
-export interface TvStar { title: string; name: string; line: string; index: number; team: 0 | 1; up: boolean }
+export interface TvCard { kind: 'goal' | 'penalty' | 'meet' | 'open'; team: 0 | 1; head: string; name: string; detail: string; /** The announcer cannot help himself. */ quip: string; /** Roster place, for the picture, or -1 for none. */ index: number }
+export interface TvStar { title: string; name: string; line: string; prize: string; index: number; team: 0 | 1; up: boolean }
 export interface TvPanel {
   title: string;
   names: readonly [string, string];
@@ -16,11 +17,15 @@ export interface TvPanel {
   rows: readonly (readonly [string, number, number])[];
   scoring: readonly string[];
   stars: readonly TvStar[] | null;
+  /** Somebody had something to say on the way off, and who. */
+  quote: string;
   foot: string;
   prompt: string;
 }
 /** Somewhere in the picture, as shares of its width and height. */
 export interface TvSpot { x: number; y: number }
+/** Something somebody is shouting, over his head. */
+export interface TvSay extends TvSpot { text: string; who: number }
 
 export interface TvState {
   bug: BugState | null;
@@ -32,6 +37,9 @@ export interface TvState {
   mate: (TvSpot & { text: string }) | null;
   card: TvCard | null;
   panel: TvPanel | null;
+  says: readonly TvSay[];
+  /** The station's name in the corner. */
+  mark: string;
 }
 
 const hex = (c: number): string => `#${c.toString(16).padStart(6, '0')}`;
@@ -48,7 +56,7 @@ function el(parent: HTMLElement, name: string, text = ''): HTMLDivElement {
 
 export class Broadcast {
   private readonly root: HTMLDivElement;
-  private readonly parts: Record<'bug' | 'plate' | 'note' | 'banner' | 'hint' | 'you' | 'tag' | 'mate' | 'card' | 'panel', HTMLDivElement>;
+  private readonly parts: Record<'bug' | 'plate' | 'note' | 'banner' | 'hint' | 'mark' | 'you' | 'tag' | 'mate' | 'say0' | 'say1' | 'card' | 'panel', HTMLDivElement>;
   private readonly keys = new Map<string, string>();
   private readonly pictures = new Map<number, string>();
 
@@ -62,8 +70,8 @@ export class Broadcast {
       this.root.style.setProperty(`--i${i}`, inkOn(c));
     });
     document.getElementById('rink3d')?.after(this.root);
-    const names = ['bug', 'plate', 'note', 'banner', 'hint', 'you', 'tag', 'mate', 'card', 'panel'] as const;
-    this.parts = Object.fromEntries(names.map((n) => [n, el(this.root, `tv-${n}`)])) as Broadcast['parts'];
+    const names = ['bug', 'plate', 'note', 'banner', 'hint', 'mark', 'you', 'tag', 'mate', 'say0', 'say1', 'card', 'panel'] as const;
+    this.parts = Object.fromEntries(names.map((n) => [n, el(this.root, n.startsWith('say') ? 'tv-say' : `tv-${n}`)])) as Broadcast['parts'];
     for (const n of ['card', 'panel'] as const) this.parts[n].addEventListener('click', tap);
   }
 
@@ -107,6 +115,7 @@ export class Broadcast {
       const time = el(box, 'time');
       el(time, 'period', b.period);
       el(time, 'clock', b.clock);
+      if (b.night) el(time, 'night', b.night);
       if (b.extra) el(box, `extra ${b.extra.team === -1 ? '' : `team${b.extra.team}`}`, b.extra.text);
     });
     const p = s.plate;
@@ -122,7 +131,7 @@ export class Broadcast {
       meter.style.setProperty('--k', String(p.charge > 0 ? p.charge : p.burst));
       meter.dataset.mode = p.charge > 0 ? (p.charge >= 1 ? 'full' : 'shot') : p.burst >= 1 ? 'ready' : 'wait';
     }
-    for (const n of ['note', 'banner', 'hint'] as const) this.piece(n, s[n], (box, t: string) => el(box, 'words', t));
+    for (const n of ['note', 'banner', 'hint', 'mark'] as const) this.piece(n, s[n], (box, t: string) => el(box, 'words', t));
     const spot = (box: HTMLElement, at: TvSpot, more = ''): void => {
       box.style.transform = `translate(${(at.x * 100).toFixed(2)}cqw, calc(var(--rink-h, 100vh) * ${at.y.toFixed(4)})) translate(-50%, 0) ${more}`;
     };
@@ -132,14 +141,28 @@ export class Broadcast {
     if (s.you) spot(this.parts.tag, s.you.tag);
     this.piece('mate', s.mate && s.mate.text, (box, t: string) => (box.textContent = t));
     if (s.mate) spot(this.parts.mate, s.mate);
+    for (const i of [0, 1] as const) {
+      const say = s.says[i] ?? null;
+      const box = this.parts[`say${i}`];
+      this.piece(`say${i}`, say && { text: say.text, who: say.who }, (b, t) => el(b, 'words', t.text));
+      if (!say) continue;
+      // Kept inside the picture; the tail still points at him.
+      const half = (box.offsetWidth / 2 + 6) / Math.max(1, this.root.clientWidth);
+      const x = Math.max(half, Math.min(1 - half, say.x));
+      // And under the scorebug, not over it.
+      const bug = this.parts.bug;
+      const under = (x - half) * this.root.clientWidth < bug.offsetLeft + bug.offsetWidth ? bug.offsetTop + bug.offsetHeight + 6 : 6;
+      box.style.transform = `translate(${(x * 100).toFixed(2)}cqw, max(${under + box.offsetHeight}px, calc(var(--rink-h, 100vh) * ${say.y.toFixed(4)}))) translate(-50%, -100%)`;
+      box.style.setProperty('--tail', `${((say.x - x) * this.root.clientWidth).toFixed(1)}px`);
+    }
     this.piece('card', s.card, (box, c) => {
       box.dataset.kind = c.kind;
-      this.face(box, c.index, c.team);
+      if (c.index >= 0) this.face(box, c.index, c.team);
       const words = el(box, `words team${c.team}`);
       el(words, 'head', c.head);
       el(words, 'name', c.name);
       el(words, 'detail', c.detail);
-      el(words, 'foot', c.foot);
+      el(words, 'quip', c.quip);
     });
     document.body.classList.toggle('reading', s.panel !== null);
     this.piece('panel', s.panel, (box, q) => {
@@ -159,6 +182,7 @@ export class Broadcast {
           el(words, 'head', star.title);
           el(words, 'name', star.name);
           el(words, 'detail', star.line);
+          el(words, 'prize', star.prize);
         }
       } else {
         const body = el(box, 'body');
@@ -173,6 +197,7 @@ export class Broadcast {
         el(list, 'head', 'Scoring');
         for (const line of q.scoring) el(list, 'line', line);
       }
+      if (q.quote) el(box, 'quote', q.quote);
       const foot = el(box, 'foot');
       el(foot, 'words', q.foot);
       el(foot, 'prompt', q.prompt);

@@ -21,6 +21,8 @@ export interface GameRules {
   /** How much of the 2.5D picture to draw. Auto starts with the best this machine should manage and eases off if it struggles. */
   picture: number;
   sound: boolean;
+  /** What the players shout at each other, over their heads. */
+  chirps: boolean;
   /** Touch controls: the stick under the left thumb, or the right. */
   lefty: boolean;
 }
@@ -28,7 +30,7 @@ export interface GameRules {
 export type RuleKey = keyof GameRules;
 
 /** What a new player gets: the creative director's rulings (Decisions 86, 95). */
-export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, picture: 0, sound: true, lefty: false };
+export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, picture: 0, sound: true, chirps: true, lefty: false };
 
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const onOff = (v: number | boolean): string => (v ? 'On' : 'Off');
@@ -56,6 +58,7 @@ export const RULE_ROWS: readonly RuleRow[] = [
   { key: 'view3d', label: 'Rink view', choices: [true, false], show: (v) => (v ? 'Broadcast' : 'Classic'), group: 'machine' },
   { key: 'picture', label: 'Picture', choices: [0, 1, 2], show: (v) => ['Auto', 'Best', 'Fast'][Number(v)] ?? 'Auto', group: 'machine' },
   { key: 'sound', label: 'Sound', choices: [true, false], show: onOff, group: 'machine' },
+  { key: 'chirps', label: 'Chirping', choices: [true, false], show: onOff, group: 'machine' },
   { key: 'lefty', label: 'Stick', choices: [false, true], show: (v) => (v ? 'Right thumb' : 'Left thumb'), group: 'machine', touch: true },
 ];
 

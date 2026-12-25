@@ -31,7 +31,15 @@ const SCALE = 1.1;
 /** From this many pixels tall a man is drawn as finely as he was sculpted; under it nobody could tell. */
 const FINE_FROM = 190;
 
-export interface Player3D { number: number; hand: 1 | -1; name: string }
+export interface Player3D {
+  number: number;
+  hand: 1 | -1;
+  /** What it says over his number. */
+  name: string;
+  build?: { width: number; tall: number; belly: number };
+  form?: { stiff: number; hunch: number; wide: number; knock: number };
+  taped?: boolean;
+}
 
 export type Detail = 'full' | 'phone' | 'plain';
 
@@ -101,6 +109,10 @@ interface Actor {
   gaze: number;
   /** Where a puck against the middle of his blade is, and how much the blade is down on the ice for it to be there (1 on it, 0 up behind him). */
   tip: { x: number; z: number; down: number };
+  /** Out of breath, 0 to 1; how hard he has been at it lately; and how far folded over he is getting it back. The picture only. */
+  puff: number;
+  effort: number;
+  winded: number;
 }
 
 /** Skin that goes with each of the sculpted heads. */
@@ -149,6 +161,8 @@ export class Rink3D {
   private readonly actors: Actor[] = [];
   private readonly goalies: { figure: Figure; k: number; side: 1 | -1; yaw: number; x: number; keys: Keys | null }[] = [];
   private readonly referee: Figure;
+  /** Two a side who are sitting this one out, and the next one, each with a can. */
+  private readonly spares: { figure: Figure; can: THREE.Mesh; hand: 1 | -1; self: number }[] = [];
   private refYaw = 0;
   private refKeys: Keys | null = null;
   private readonly puck: THREE.Mesh;
@@ -246,16 +260,36 @@ export class Rink3D {
       let roll = p.number * 7919 + s.index * 104729 + 17;
       const dice = (): number => (roll = (roll * 16807) % 2147483647) / 2147483647;
       dice();
-      const figure = build({ kind: 'skater', kit: mismatched(kits[s.team], setup.oddGear, dice), ...person(p.number + s.index), name: p.name, number: String(p.number), crest: setup.names[s.team] });
-      this.actors.push({ figure, yaw: s.facing, lean: 0, cycle: dice(), drive: 0, was: 0, gain: 0, backing: 0, slide: 0, keys: null, at: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY }, slip: { x: 0, z: 0 }, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0, scrape: { x: 0, z: 0 }, self: dice(), gaze: 0, tip: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY, down: 1 } });
+      const figure = build({ kind: 'skater', kit: mismatched(kits[s.team], setup.oddGear, dice), ...person(p.number + s.index), ...p.build, name: p.name, number: String(p.number), crest: setup.names[s.team], taped: p.taped ?? false });
+      this.actors.push({ figure, yaw: s.facing, lean: 0, cycle: dice(), drive: 0, was: 0, gain: 0, backing: 0, slide: 0, keys: null, at: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY }, slip: { x: 0, z: 0 }, passed: 9, hit: false, wasX: s.x, wasZ: s.y, spray: 0, scrape: { x: 0, z: 0 }, self: dice(), gaze: 0, tip: { x: s.x - sim.rink.centerX, z: s.y - sim.rink.centerY, down: 1 }, puff: 0.1, effort: 0, winded: 0 });
     }
     sim.goalies.forEach((g) => {
       const team = g.end === 'top' ? 1 : 0;
       const p = setup.players[10 + team] ?? { number: 30 + team, hand: 1 as const, name: '' };
-      const figure = build({ kind: 'goalie', kit: kits[team], ...person(p.number), face: 'open', name: p.name, number: String(p.number), crest: setup.names[team], width: 1 });
+      const figure = build({ kind: 'goalie', kit: kits[team], ...person(p.number), ...p.build, face: 'open', name: p.name, number: String(p.number), crest: setup.names[team] });
       this.goalies.push({ figure, k: 0, side: 1, yaw: g.end === 'top' ? Math.PI / 2 : -Math.PI / 2, x: g.x - sim.rink.centerX, keys: null });
     });
     this.referee = build({ kind: 'referee', kit: kits[0], ...person(4), face: 'visor', beard: 0.5, name: '', number: '', crest: '', width: 1.02 });
+
+    const tin = new THREE.CylinderGeometry(0.62, 0.62, 2.1, 10);
+    const gold = new THREE.MeshStandardMaterial({ color: 0xd8a01e, roughness: 0.28, metalness: 0.75, envMapIntensity: 1.3 });
+    this.junk.push(tin, gold);
+    for (const team of [0, 1] as const) {
+      for (const [i, z] of [-44, -25].entries()) {
+        let roll = (team * 2 + i + 3) * 48271;
+        const dice = (): number => (roll = (roll * 16807) % 2147483647) / 2147483647;
+        dice();
+        const seat = this.arena.bench(team, 0);
+        // Always the plain copy, and no shadow: nobody is looking that closely, least of all them.
+        const figure = new Figure({ fine: models.skater_lo, plain: models.skater_lo }, { kind: 'skater', kit: mismatched(kits[team], Math.max(0.5, setup.oddGear), dice), ...person(team * 5 + i * 3 + 2), face: 'open', width: 1.1 + 0.1 * i, belly: 1, name: '', number: String(44 + i * 25), crest: setup.names[team] }, { light: true });
+        figure.root.scale.multiplyScalar(SCALE);
+        figure.root.position.set(seat.x, 0.8, z);
+        figure.root.rotation.y = seat.turn;
+        const can = new THREE.Mesh(tin, gold);
+        this.scene.add(figure.root, can);
+        this.spares.push({ figure, can, hand: i ? 1 : -1, self: dice() });
+      }
+    }
 
     const add = (g: THREE.BufferGeometry, m: THREE.Material, order: number): THREE.Mesh => {
       const mesh = new THREE.Mesh(g, m);
@@ -376,7 +410,7 @@ export class Rink3D {
     const m = this.sim.match;
     a.passed += f.dt;
     const hand = this.setup.players[s.index]?.hand ?? 1;
-    const rest = { time: this.time + s.index * 0.7, speed: 0, cycle: a.cycle, drive: 0, backing: 0, slide: 0, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, hand, feet: s.skill.feet, gaze: 0, self: a.self };
+    const rest = { time: this.time + s.index * 0.7, speed: 0, cycle: a.cycle, drive: 0, backing: 0, slide: 0, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, hand, feet: s.skill.feet, gaze: 0, self: a.self, ...(this.setup.players[s.index]?.form ? { form: this.setup.players[s.index]?.form as NonNullable<Player3D['form']> } : {}) };
     if (s.out) {
       // In the box he is in the box: sitting there, thinking about it. In overtime the spare men sit on the bench.
       const boxed = m?.penalties.filter((p) => p.team === s.team).findIndex((p) => p.skater === s.index) ?? -1;
@@ -426,6 +460,15 @@ export class Rink3D {
     a.drive += ((s.pushing && s.down === 0 && !braking ? Math.max(0, Math.min(1, 0.1 + 1.1 * Math.max(0, a.gain) + 0.62 * go)) : 0) - a.drive) * toward(5);
     a.backing += ((along < -0.35 && !braking && speed > 14 ? 1 : 0) - a.backing) * toward(6);
     a.cycle += f.dt * (0.5 + 0.72 * Math.min(1.25, go)) * (1.3 - 0.3 * Math.min(1, s.skill.feet / 50)) * (s.burst > 0 ? 1.25 : 1) * (0.3 + 0.7 * Math.min(1, a.drive * 2));
+    // Every second flat out is one he will want back. The bigger he is and the later it gets, the longer it takes him.
+    const belly = this.setup.players[s.index]?.build?.belly ?? 0.3;
+    a.effort += (a.drive * Math.min(1, go) - a.effort) * (1 - Math.exp(-f.dt / 9));
+    const spent = Math.min(1, 0.08 + 0.3 * this.late() + 0.22 * belly + 0.75 * a.effort);
+    a.puff += (spent - a.puff) * (1 - Math.exp(-f.dt / (spent > a.puff ? 6 : 14)));
+    a.figure.sweat(Math.min(1, this.late() * (0.75 + 0.5 * belly)));
+    // Whistled down, or with the play a long way off, he folds up. Not the two men over the dot.
+    const idle = speed < 16 && s.down === 0 && (m?.phase === 'whistle' ? m.stopped > 0.7 : m?.phase === 'faceoff' ? !m.taker.includes(s.index) && m.timer > 0.35 : m?.phase === 'play' && a.puff > 0.62 && Math.hypot(puck.x - s.x, puck.y - s.y) > 150);
+    a.winded += ((idle && f.celebrating !== s.team ? Math.min(1, Math.max(0, (a.puff - 0.24) / 0.3)) : 0) - a.winded) * toward(idle ? 4 : 9);
     // Snow off the edges in a hard stop or turn.
     a.spray -= f.dt;
     if (braking && speed > 24) {
@@ -486,6 +529,8 @@ export class Rink3D {
       celebrating: f.celebrating === s.team,
       seated: false,
       gaze: a.gaze,
+      puff: a.puff,
+      winded: a.winded,
     };
     // Each pose grows out of the last one, so nothing he does starts or stops dead. A shot or a fall is quicker about it.
     const want = skaterKeys(look);
@@ -499,6 +544,51 @@ export class Rink3D {
     [a.tip.x, , a.tip.z] = inWorld(root, [keys.heel[0] + nx * 2.1 - hand * nz * 1.25, 0, keys.heel[2] + nz * 2.1 + hand * nx * 1.25]);
     a.tip.down = 1 - smooth((keys.heel[1] + Math.max(0, keys.blade[1]) * 2 - 0.8) / 1.4);
     blob(x, z, s.down > 0 ? 1.35 : 1);
+  }
+
+  /** A man on the bench: he sits, he watches, he has a drink about it. */
+  private sip(s: Rink3D['spares'][number]): void {
+    const root = s.figure.root;
+    // Only when there is somebody to see him do it.
+    const spot = this.toScreen(root.position.x + this.sim.rink.centerX, root.position.z + this.sim.rink.centerY, 10);
+    root.visible = s.can.visible = spot.x > -0.1 && spot.x < 1.1 && spot.y > -0.1 && spot.y < 1.15 / this.size.share;
+    if (!root.visible) return;
+    const toPuck = Math.atan2(this.seen.x - root.position.x, this.seen.z - root.position.z);
+    const keys = skaterKeys({ time: this.time + s.self * 9, speed: 0, cycle: 0, drive: 0, backing: 0, slide: 0, lean: 0, hasPuck: false, charge: 0, sinceShot: 9, sincePass: 9, down: 0, fell: 0, hit: false, wobble: 0, bursting: false, checking: false, celebrating: false, seated: true, hand: s.hand, feet: 30, gaze: wrap(toPuck - root.rotation.y) * 0.8, self: s.self });
+    // Up, hold, down, and a long look at the game.
+    const t = (this.time * 0.16 + s.self * 3) % 1;
+    const up = smooth(t / 0.09) * (1 - smooth((t - 0.24) / 0.09));
+    const i = s.hand === 1 ? 1 : 0;
+    const side = i === 0 ? 1 : -1;
+    const rest: V3 = [side * 4.2, 10.2, 5.4];
+    const mouth: V3 = [side * 1.1, 17.2, 6.2];
+    const at: V3 = [lerp(rest[0], mouth[0], up), lerp(rest[1], mouth[1], up), lerp(rest[2], mouth[2], up)];
+    keys.hands[i] = at;
+    keys.thumbs[i] = [0, 1, 0.1 - 0.5 * up];
+    keys.look = [keys.look[0] * (1 - up), keys.look[1] + 0.45 * up, keys.look[2]];
+    s.figure.pose(keys, this.time, 0);
+    s.can.position.set(...inWorld(root, [at[0], at[1] + 1.1, at[2] + 0.7]));
+    s.can.rotation.set(0, root.rotation.y, 0);
+    s.can.rotateX(-0.9 * up);
+  }
+
+  /** How far through the night it is: 0 at the first faceoff, 1 by the end of the third. */
+  private late(): number {
+    const m = this.sim.match;
+    return m ? Math.min(1, (Math.min(MATCH.periods, m.period) - m.clock / Math.max(1, m.period > MATCH.periods ? MATCH.overtimeSeconds : MATCH.periodSeconds)) / MATCH.periods) : 0;
+  }
+
+  /** How out of breath a skater is, 0 to 1. */
+  puffOf(index: number): number {
+    return this.actors[index]?.puff ?? 0;
+  }
+
+  /** Over somebody's head, in the picture: a skater, a goalie (10 the near one, 11 the far one) or the referee (12). Null when he is not on the ice. */
+  headOf(who: number): { x: number; y: number } | null {
+    const figure = who < 10 ? this.actors[who]?.figure : who === 12 ? this.referee : this.goalies[this.sim.goalies.findIndex((g) => (g.end === 'bottom' ? 10 : 11) === who)]?.figure;
+    if (!figure?.root.visible || (who < 10 && this.sim.skaters[who]?.out)) return null;
+    const p = figure.root.position;
+    return this.toScreen(p.x + this.sim.rink.centerX, p.z + this.sim.rink.centerY, 31);
   }
 
   frame(f: Frame3D): void {
@@ -523,7 +613,7 @@ export class Rink3D {
       const state = f.poses[i];
       const holding = sim.caughtBy === i && !this.toss;
       const saving = holding || (state !== undefined && state.time > 0);
-      const pose = holding ? (sim.caughtHow === 'glove' ? 'glove' : 'cover') : state && state.time > 0 ? state.pose : Math.abs(g.vx) > 8 ? 'shuffle' : 'ready';
+      const pose = holding ? (sim.caughtHow === 'glove' ? 'glove' : 'cover') : state && state.time > 0 ? state.pose : Math.abs(g.vx) > 8 ? 'shuffle' : Math.abs(puck.y - g.y) > rink.blueLineOffset + 190 || sim.match?.phase === 'whistle' ? 'idle' : 'ready';
       me.k = saving ? Math.min(1, me.k + f.dt * 9) : 0;
       // He squares up to the puck, within reason.
       const home = g.end === 'top' ? Math.PI / 2 : -Math.PI / 2;
@@ -534,7 +624,7 @@ export class Rink3D {
       me.figure.root.position.set(me.x, 0, z);
       me.figure.root.rotation.y = Math.PI / 2 - me.yaw;
       const want = goalieKeys({ time: this.time + i, pose, k: me.k, slide: g.vx, side: me.side, gaze: -wrap(home + turn - me.yaw) });
-      me.keys = me.keys ? blend(me.keys, want, 1 - Math.exp(-(saving ? 40 : 11) * f.dt)) : want;
+      me.keys = me.keys ? blend(me.keys, want, 1 - Math.exp(-(saving ? 40 : pose === 'idle' ? 3 : 11) * f.dt)) : want;
       me.figure.pose(me.keys, this.time + i, 0.02);
       blob(me.x, z, 1.25);
     });
@@ -556,6 +646,7 @@ export class Rink3D {
       this.referee.pose(this.refKeys, this.time, 0.02 + speed / 2600);
       blob(x, z, 0.9);
     }
+    for (const s of this.spares) this.sip(s);
     this.blobs.count = used;
     this.blobs.instanceMatrix.needsUpdate = true;
 
@@ -839,6 +930,7 @@ export class Rink3D {
   dispose(): void {
     for (const a of [...this.actors, ...this.goalies]) a.figure.dispose();
     this.referee.dispose();
+    for (const s of this.spares) s.figure.dispose();
     this.machine.dispose();
     this.arena.dispose();
     this.ice.dispose();

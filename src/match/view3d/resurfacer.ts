@@ -65,7 +65,7 @@ export class Resurfacer {
     const uniforms: Uniforms = {
       uColour: { value: Array.from({ length: 25 }, (_, i) => new THREE.Color(colours[file.mats[i] ?? ''] ?? 0x808080)) },
       uFinish: { value: Array.from({ length: 25 }, (_, i) => new THREE.Vector2(...(finish[file.mats[i] ?? ''] ?? [0.8, 0]))) },
-      uTrim: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() }, uBeard: { value: 0 }, uStripes: { value: 0 }, uPlain: { value: 1 }, uPrint: { value: nothing }, uTime: { value: 0 }, uFlap: { value: 0 }, uBelly: { value: 0 }, uWeave: { value: nothing }, uArm: { value: new THREE.Vector2() },
+      uTrim: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() }, uBeard: { value: 0 }, uSock2: { value: new THREE.Color() }, uSweat: { value: 0 }, uStripes: { value: 0 }, uPlain: { value: 1 }, uPrint: { value: nothing }, uTime: { value: 0 }, uFlap: { value: 0 }, uBelly: { value: 0 }, uWeave: { value: nothing }, uArm: { value: new THREE.Vector2() },
     };
     const shell = new THREE.Mesh(geometryOf('machine', file, ['body']), dressed(uniforms));
     shell.castShadow = shell.receiveShadow = true;

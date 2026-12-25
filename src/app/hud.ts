@@ -12,6 +12,8 @@ export interface BugState {
   score: readonly [number, number];
   period: string;
   clock: string;
+  /** What time it is on the wall of the rink (the television graphics only). */
+  night?: string;
   /** "Power play 0:12" and whose, or null. */
   extra: { text: string; team: 0 | 1 | -1 } | null;
   /** Shootout marks instead of a score, when there is one. */
@@ -23,7 +25,7 @@ export interface PlateState { name: string; detail: string; face: number; /** 0 
 const X = 6;
 const Y = 6;
 const ROW = 13;
-const NAME = 54;
+const NAME = 62;
 
 export class Hud {
   private readonly box: Phaser.GameObjects.Graphics;

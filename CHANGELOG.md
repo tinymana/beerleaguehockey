@@ -2,6 +2,40 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.30.0 - 2026-12-25 - Tuesday, 10:45 PM
+
+360 tests (three need private files and are skipped without them). Creative director: "movement is better still doesnt scream beer league hockey to me tho" (Decision 118). The hockey underneath is untouched: no rule, speed or computer decision changed. This is who is playing it, where, and what they have to say.
+
+### What was wrong
+"HOME" played "AWAY" in two perfect uniforms under a television network's graphics, and a goal by Oleg Rodovich was a goal by nobody in particular. `GAME_DESIGN.md` has asked for adults with jobs, chirpers and a public-access broadcast voice since November, and none of it was on the ice.
+
+### Who they are (`src/dynasty/regulars.ts`)
+- Everyone has a nickname (on his back, his tag and the cards), a job, an age, a build, a way of skating and a line about him: #79 "Two Beers" Rodovich, mortician, 50. One speed. Both directions. Worked out from his name, so he is always the same man, in Pick-Up and in a season. Thirteen kinds of skater and three of goalie, using the approved archetypes' names where one fits. No rating changes.
+- A created player keeps his own name on his back. His height and weight are what he looks like, and his archetype is his kind.
+- **Pick-Up's sides have names:** a different pair each game from the creative director's own list in `GAME_DESIGN.md`. Working names, not final. "The Flaming Zambonis" is left out: half of it is a trademark.
+
+### What they say (`src/app/talk.ts`)
+- Speech balloons over their heads: goals, saves, falls, posts, blocks, hits, calls, offside, two centres over a faceoff, men who want the puck, and men who cannot breathe. 178 lines. None is used twice until all of its kind have been.
+- One at a time while play is on, about a third of the time, only from people in the picture, never over the scorebug. Options has Chirping: On, Off.
+
+### What it looks like
+- **Garage-sale gear:** helmets, gloves, pants and socks in every colour people own, odd socks, faded shirts, and a number made of hockey tape on the man who was called at nine. Bigger differences in build. The sweater is still always the team's.
+- **They get tired.** Shorter strides and heads down as they tire, sweat spreading on their shirts through the night, and at a whistle they fold over their sticks. Goalies stand up and wait when it is all at the other end. The picture only: tired men are exactly as fast as before.
+- **Beer:** tallboys on top of each net, cans along the ledge, a cooler, and two men a side who never leave the bench. NO BEER ON THE BENCH. WE MEAN IT THIS TIME. One is cracked open after a goal, and three after the final horn.
+- New made-up advertisers and signs: Puck Falls Urgent Care (See You Tuesday), Gary's Knee Braces.
+
+### Channel 9 community access
+- The network graphics are gone. Two-row scoreboard with the time of night on it (10:45 PM at the opening faceoff, past midnight in overtime), and a title card: Loser buys.
+- Goal and penalty cards say what he does for a living and add a remark. On quiet stoppages the camera picks somebody and tells you about him. A bulletin board fills the rest.
+- The three stars win a pitcher, wings (mild) and a ride home. The final panel adds falls, a bar tab (a round for each goal let in, one for each trip to the box, one for every four falls), who is buying, and a quote.
+
+### Known issues
+- All of the writing, the working names, the signs and the graphics are temporary, for the creative director's approval.
+- Season teams still have their placeholder colour names.
+- Classic has the names, but not the balloons, the gear or the new graphics.
+- Two goalies often both wear 1.
+- Not tried on a real phone, gamepad or graphics card. The new sounds have not been listened to.
+
 ## 0.29.0 - 2026-12-24 - The puck
 
 349 tests. Creative director: "The puck is behaving weird"; "More specifically it caroms hard off walls" (Decision 117).

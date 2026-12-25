@@ -2,6 +2,41 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.30.0",
+      "date": "2026-12-25",
+      "title": "Tuesday, 10:45 PM",
+      "items": [
+        {
+          "tag": "new",
+          "text": "Everybody on the ice is somebody now. Meet Two Beers. He is a mortician. He has one speed."
+        },
+        {
+          "tag": "new",
+          "text": "They talk. Constantly. If you would rather they did not, Options has Chirping: Off."
+        },
+        {
+          "tag": "new",
+          "text": "Garage-sale gear: odd socks, orange helmets, and a number made of hockey tape."
+        },
+        {
+          "tag": "new",
+          "text": "There is beer on the net, beer on the ledge, and a cooler next to the sign about it."
+        },
+        {
+          "tag": "new",
+          "text": "By the third period they are soaked through and folded over their sticks."
+        },
+        {
+          "tag": "improved",
+          "text": "The game is now on Channel 9, community access. Doug has the camera."
+        },
+        {
+          "tag": "new",
+          "text": "The final score comes with a bar tab. Loser buys."
+        }
+      ]
+    },
+    {
       "version": "0.29.0",
       "date": "2026-12-24",
       "title": "The puck",

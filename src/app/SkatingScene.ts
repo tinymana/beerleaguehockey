@@ -25,7 +25,10 @@ import { MATCH, clockText, periodText } from '../match/sim/match';
 import { GOALIE_INDEX, makePickupRoster, withCreatedPlayer } from '../dynasty/pickupRoster';
 import { goalieModsFromRatings, modsFromRatings } from '../match/sim/skaterMods';
 import { loadCreatedPlayers } from './createdPlayerStore';
-import { SIDES, goalCardLines, nameTag, numberTag, penaltyCardLines, penaltyClockLine, scoringLines } from './matchText';
+import { PRIZES, SIDES, barTab, calledLine, foulQuip, goalCardLines, goalQuip, lifeLine, nameTag, nightClock, notice, numberTag, penaltyCardLines, penaltyClockLine, scoringLines } from './matchText';
+import { KIND_OF_ARCHETYPE, buildOf, pickupTeams, regulars } from '../dynasty/regulars';
+import type { Regular } from '../dynasty/regulars';
+import { Talk } from './talk';
 import { pressOnStars, starUp, starsShown, threeStars } from './stars';
 import type { Star } from './stars';
 import { fullLine } from '../dynasty/pickupRoster';
@@ -143,6 +146,17 @@ export class SkatingScene extends Phaser.Scene {
   private tagPowerPlay!: Phaser.GameObjects.Image;
   private splashTimer = 0;
   private roster: RosterPlayer[] = [];
+  /** Who they all are when they are not here, in roster order. */
+  private who: Regular[] = [];
+  private talk: Talk | null = null;
+  private seed = 0;
+  /** How often each side has fallen over: it goes on the bar tab. */
+  private falls: [number, number] = [0, 0];
+  /** Stoppages so far, and who the camera has picked on in this one, or -1. */
+  private stops = 0;
+  private meet = -1;
+  /** Seconds since the opening faceoff was set up: the title card has a moment to be read. */
+  private opened = 0;
   /** The roster place of the created player in this game, or -1. */
   private created = -1;
   /** The season game this is, when it was started from the season screen; its result is recorded at the final horn. */
@@ -153,6 +167,8 @@ export class SkatingScene extends Phaser.Scene {
   /** After the final horn: the three stars first, then the summary. */
   private finalPage: 'stars' | 'summary' = 'stars';
   private stars: Star[] | null = null;
+  /** What somebody said on the way off. */
+  private lastWord = '';
   private starFaces: Phaser.GameObjects.Image[] = [];
   private starFrames: Phaser.GameObjects.Graphics[] = [];
   /** Seconds the three stars panel has been up: they are revealed one at a time. */
@@ -225,8 +241,16 @@ export class SkatingScene extends Phaser.Scene {
     this.season = saved && fixture ? { state: saved, game: fixture, sides: gameSides(saved, fixture), recorded: false } : null;
     if (!this.season) seasonPlay.gameId = null;
     else matchMode.teams = true;
-    SIDES.names = this.season ? [this.season.sides.teams[0].name, this.season.sides.teams[1].name] : ['Home', 'Away'];
     const seed = this.season ? gameSeed(this.season.state, this.season.game) : 11 + matchMode.games * 7919;
+    this.seed = seed;
+    // Pick-Up's sides wear two working names off the creative director's list, a different pair each game.
+    const [us, them] = pickupTeams(seed);
+    SIDES.names = this.season ? [this.season.sides.teams[0].name, this.season.sides.teams[1].name] : [us.name, them.name];
+    SIDES.short = this.season ? [SIDES.names[0], SIDES.names[1]] : [us.short, them.short];
+    this.falls = [0, 0];
+    this.stops = 0;
+    this.meet = -1;
+    this.opened = 0;
     // The rules chosen on the Options screen (Pick-Up only): lengths go into the match data before the game is set up.
     this.sim.rules = applyRules(this.season ? { ...DEFAULT_RULES } : gameRules.current);
     // The league level (Decision 107): chosen for Pick-Up; the season league is silver, and its players' own ratings do the rest.
@@ -248,6 +272,15 @@ export class SkatingScene extends Phaser.Scene {
     const mine = this.season ? null : (store.players.find((p) => p.id === store.pickUpId) ?? null);
     if (mine) this.roster = withCreatedPlayer(this.roster, mine);
     this.created = this.roster.findIndex((p) => p.createdId !== undefined);
+    this.who = regulars(
+      this.roster.map((p) => {
+        // A created player looks the way he was made; what he is like comes from the archetype he chose.
+        const own = p.createdId !== undefined ? store.players.find((q) => q.id === p.createdId) : undefined;
+        const kind = own ? KIND_OF_ARCHETYPE[own.archetype] : undefined;
+        return { first: p.first, last: p.last, ...(p.age !== undefined ? { age: p.age } : {}), ...(own ? { build: buildOf(own.profile.heightIn, own.profile.weightLb) } : {}), ...(kind ? { kind } : {}) };
+      }),
+      (i) => i >= 10,
+    );
     if (matchMode.teams) {
       this.roster.slice(0, 10).forEach((p, i) => {
         this.sim.setSkaterMods(i, modsFromRatings(p.ratings));
@@ -275,7 +308,7 @@ export class SkatingScene extends Phaser.Scene {
           models: files,
           colours: this.colours,
           names: [SIDES.names[0], SIDES.names[1]],
-          players: this.roster.map((p, i) => ({ number: p.number, name: p.last, hand: (mine && p.createdId === mine.id ? mine.profile.shoots === 'L' : (p.number + i) % 5 < 3) ? 1 : -1 })),
+          players: this.roster.map((p, i) => ({ number: p.number, name: this.callName(i), ...this.shape(i), hand: (mine && p.createdId === mine.id ? mine.profile.shoots === 'L' : (p.number + i) % 5 < 3) ? 1 : -1 })),
           crest: crestImage(),
           oddGear: this.season ? LEVELS.silver.oddGear : LEVELS[level].oddGear,
           detail,
@@ -294,6 +327,9 @@ export class SkatingScene extends Phaser.Scene {
       this.waiting = true;
       return;
     }
+    // The overhead rink's screens are set in a pixel font with no room for a full name.
+    if (!this.rink3d) SIDES.names = SIDES.short;
+    this.talk = this.rink3d && matchMode.teams && gameRules.current.chirps ? new Talk(seed, (i) => this.inPicture(i) !== null) : null;
     this.arena = this.rink3d ? null : new ArenaRenderer(this, this.cache.json.get(REGISTRY_KEY) as ArenaRegistry, arenaConfig(arenaChoice.id), rink, this.tilt);
     this.worldHeight = this.arena?.worldHeight ?? GAME_HEIGHT;
     showRink(this.rink3d !== null);
@@ -542,6 +578,7 @@ export class SkatingScene extends Phaser.Scene {
       const events = this.sim.step(input);
       for (const e of events) sound.event(e);
       this.rink3d?.events(events);
+      this.talk?.hear(events, this.sim);
       this.handleEvents(events);
       // Cosmetic ice wear follows the skater. It never feeds back into the simulation.
       this.sim.skaters.forEach((sk, i) => {
@@ -567,6 +604,29 @@ export class SkatingScene extends Phaser.Scene {
     const live = this.sim.match === null || this.sim.match.phase === 'play' || this.sim.match.phase === 'shootout';
     sound.rink(live ? Math.min(1, Math.hypot(me.vx, me.vy) / tuning.maxSpeed) : 0, me.pushing, Math.min(deltaMs, 100) / 1000);
     this.draw(this.accumulator / SIM_DT, Math.min(deltaMs, 100) / 1000);
+  }
+
+  /** What he is called on the ice: his nickname, or his own name for a player somebody made. */
+  private callName(index: number): string {
+    const p = this.roster[index];
+    return (p?.createdId === undefined ? this.who[index]?.nick : p.last) ?? p?.last ?? '';
+  }
+
+  /** The roster by what is on their backs, for the short lines. */
+  private asCalled(): RosterPlayer[] {
+    return this.roster.map((p, i) => ({ ...p, last: this.callName(i) }));
+  }
+
+  /** What he looks like, as the rink wants it. */
+  private shape(index: number): Pick<Regular, 'build' | 'form' | 'taped'> | Record<string, never> {
+    const w = this.who[index];
+    return w ? { build: w.build, form: w.form, taped: w.taped && this.roster[index]?.createdId === undefined } : {};
+  }
+
+  /** Where over somebody's head there is room for him to say something, or null when he is out of the picture. */
+  private inPicture(who: number): { x: number; y: number } | null {
+    const at = this.rink3d?.headOf(who) ?? null;
+    return at && at.x > 0.04 && at.x < 0.96 && at.y > 0.17 && at.y < 0.95 ? at : null;
   }
 
   private fixed<T extends Phaser.GameObjects.BitmapText>(obj: T): T {
@@ -620,6 +680,13 @@ export class SkatingScene extends Phaser.Scene {
 
   private handleEvents(events: SimEvent[]): void {
     for (const e of events) {
+      if (e.type === 'fall') this.falls[e.skater < 5 ? 0 : 1]++;
+      if (e.type === 'whistle') {
+        this.stops++;
+        // Every other quiet stoppage the camera finds somebody and tells you about him.
+        const quiet = e.reason === 'icing' || e.reason === 'offside' || e.reason === 'freeze';
+        this.meet = quiet && this.stops % 2 === 0 ? (this.seed + this.stops * 5) % 12 : -1;
+      }
       if (e.type === 'goal') {
         const inShootout = this.sim.match?.phase === 'shootout';
         const who = inShootout ? 'Scores!' : matchMode.teams ? (e.end === 'top' ? `${SIDES.names[0]} scores!` : `${SIDES.names[1]} scores!`) : 'Goal!';
@@ -796,7 +863,8 @@ export class SkatingScene extends Phaser.Scene {
     const head = view.toScreen(skater.x, skater.y, 33);
     const [hx, hy] = [head.x * GAME_WIDTH, head.y * GAME_HEIGHT];
     const x = Math.max(10, Math.min(GAME_WIDTH - 10, hx));
-    const y = Math.max(this.tv ? 30 : 46, Math.min(GAME_HEIGHT - 14, hy));
+    // Clear of the scorebug, which is deep enough to hide it on a phone.
+    const y = Math.max(this.tv ? (isTouch() && x < GAME_WIDTH * 0.62 ? 68 : 30) : 46, Math.min(GAME_HEIGHT - 14, hy));
     const lost = Math.hypot(x - hx, y - hy) > 6;
     this.arrow
       .setScrollFactor(0)
@@ -815,10 +883,11 @@ export class SkatingScene extends Phaser.Scene {
     tag(this.mateText, this.matePlate, named && mate ? numberTag(this.roster, mate.index) : '', mate);
     this.chargeBar.clear();
     const share = (x: number, y: number): { x: number; y: number } => ({ x: x / GAME_WIDTH, y: y / GAME_HEIGHT });
+    this.talk?.step(dt, this.sim, (i) => view.puffOf(i));
     const under = view.toScreen(skater.x, skater.y + 15);
     const near = scored !== undefined;
     this.spots = {
-      you: mine && !near ? { ...(lost ? share(x, y) : { x: head.x, y: Math.max(0.1, head.y - 0.02) }), tag: under, name: named ? nameTag(this.roster, this.sim.controlled) : '', lost: lost ? Math.atan2(hy - y, hx - x) - Math.PI / 2 : null } : null,
+      you: mine && !near ? { ...(lost ? share(x, y) : { x: head.x, y: Math.max(0.1, head.y - 0.02) }), tag: under, name: named ? `${this.roster[this.sim.controlled]?.number ?? ''} ${this.callName(this.sim.controlled)}` : '', lost: lost ? Math.atan2(hy - y, hx - x) - Math.PI / 2 : null } : null,
       mate: named && mate ? { ...view.toScreen(mate.x, mate.y + 15), text: numberTag(this.roster, mate.index) } : null,
     };
   }
@@ -851,6 +920,7 @@ export class SkatingScene extends Phaser.Scene {
     if (!this.sim.match) this.hudLast.setText(fontText(st.last));
 
     if (this.drawNote.time > 0) this.drawNote.time -= dt;
+    this.opened += dt;
     if (this.splashTimer > 0) {
       this.splashTimer -= dt;
       if (this.splashTimer <= 0) {
@@ -875,31 +945,43 @@ export class SkatingScene extends Phaser.Scene {
     const banner = this.bannerTimer > 0 ? this.banner.text : '';
     if (!m) {
       const st = this.sim.stats;
-      return { bug: null, plate: null, ...this.spots, note: `Shots ${st.shots}   Saves ${st.saves}   Iron ${st.posts + st.crossbars}   Goals ${this.sim.goals}${st.last ? `   ${st.last}` : ''}`, banner, hint: this.hint.text, card: null, panel: null };
+      return { bug: null, plate: null, says: [], mark: '', ...this.spots, note: `Shots ${st.shots}   Saves ${st.saves}   Iron ${st.posts + st.crossbars}   Goals ${this.sim.goals}${st.last ? `   ${st.last}` : ''}`, banner, hint: this.hint.text, card: null, panel: null };
     }
     const stopped = m.phase === 'whistle';
     const scored = stopped && m.reason === 'goal' ? m.goals[m.goals.length - 1] : undefined;
     const called = stopped && m.reason === 'penalty' ? m.penalties[m.penalties.length - 1] : undefined;
     let card: TvCard | null = null;
     if (scored) {
-      const [, name = '', detail = '', foot = ''] = goalCardLines(m, scored, this.roster, [home, away]);
-      card = { kind: 'goal', team: scored.team, head: `${SIDES.names[scored.team]} goal${scored.powerPlay ? ' - power play' : ''}`, name, detail, foot, index: scored.scorer };
+      const [, name = '', detail = ''] = goalCardLines(m, scored, this.asCalled(), [home, away]);
+      const by = this.roster[scored.scorer];
+      const tally = m.goals.filter((g) => g.scorer === scored.scorer).length;
+      card = { kind: 'goal', team: scored.team, head: `${SIDES.names[scored.team]} goal${scored.powerPlay ? ' - power play' : ''}`, name: by ? `${calledLine(by, this.who[scored.scorer])}${tally > 1 ? ` (${tally})` : ''}` : name, detail: by ? `${lifeLine(this.who[scored.scorer])}. ${detail}` : detail, quip: by ? goalQuip(scored, tally, this.seed) : 'It went in off somebody. He is not raising his hand.', index: scored.scorer };
     } else if (called) {
-      const [head = '', name = '', detail = '', foot = ''] = penaltyCardLines(m, called, this.roster);
-      card = { kind: 'penalty', team: called.team, head, name, detail, foot, index: called.skater };
+      const [head = '', name = '', detail = ''] = penaltyCardLines(m, called, this.roster);
+      const by = this.roster[called.skater];
+      card = { kind: 'penalty', team: called.team, head, name: by ? calledLine(by, this.who[called.skater]) : name, detail: `${detail}, two minutes`, quip: foulQuip(called, this.seed), index: called.skater };
+    } else if (m.reason === 'start' && this.opened < 4.2 && m.phase !== 'final') {
+      card = { kind: 'open', team: 0, head: 'Channel 9 community access', name: `${SIDES.names[0]} v ${SIDES.names[1]}`, detail: this.season ? 'League night. Rink one, the only rink' : 'Tuesday, 10:45 PM. Rink one, the only rink', quip: 'Loser buys.', index: -1 };
+    } else if (this.meet >= 0 && this.roster[this.meet] && ((stopped && m.stopped > 0.45) || m.phase === 'faceoff')) {
+      const p = this.roster[this.meet] as RosterPlayer;
+      const w = this.who[this.meet];
+      const team = (this.meet < 10 ? (this.meet < 5 ? 0 : 1) : this.meet - 10) as 0 | 1;
+      card = { kind: 'meet', team, head: SIDES.names[team], name: calledLine(p, w), detail: lifeLine(w), quip: w?.line ?? '', index: this.meet };
     }
     const who = this.roster[this.sim.controlled];
     const showing = this.panel.visible;
     const live = !showing && m.phase !== 'intermission' && m.phase !== 'final';
     return {
       bug: this.hud?.last ?? null,
-      plate: who && live && !card && !isTouch() ? { number: String(who.number), name: who.last, detail: `${skater.role}  ${SIDES.names[0]}`, burst: skater.burst > 0 ? skater.burst / SKILL.burstTime : 1 - skater.burstWait / SKILL.burstWait, charge: skater.hasPuck ? this.sim.chargeLevel() : 0 } : null,
+      plate: who && live && !card && !isTouch() ? { number: String(who.number), name: this.callName(this.sim.controlled), detail: lifeLine(this.who[this.sim.controlled]), burst: skater.burst > 0 ? skater.burst / SKILL.burstTime : 1 - skater.burstWait / SKILL.burstWait, charge: skater.hasPuck ? this.sim.chargeLevel() : 0 } : null,
       ...this.spots,
-      note: card || showing ? '' : this.hudLast.text,
+      note: card || showing ? '' : this.hudLast.text || (m.phase === 'faceoff' && m.reason !== 'start' ? notice(this.seed, this.stops) : ''),
       banner: card || showing ? '' : banner,
       hint: this.hint.visible && !card ? this.hint.text : '',
       card,
       panel: showing ? this.panelNow(m) : null,
+      says: showing || !this.talk ? [] : this.talk.up.map((b) => ({ ...(this.inPicture(b.who) ?? { x: -1, y: -1 }), text: b.text, who: b.who })).filter((b) => b.x >= 0),
+      mark: live && !isTouch() && !this.hint.visible ? 'Channel 9 community access' : '',
     };
   }
 
@@ -910,22 +992,27 @@ export class SkatingScene extends Phaser.Scene {
     const say = (words: string): string => (go ? `${go}${words}` : words.charAt(0).toUpperCase() + words.slice(1));
     const how = m.shootout ? ' - shootout' : m.period > 3 ? ' - overtime' : '';
     const [a, b] = m.stats;
-    const base = { names: [SIDES.names[0], SIDES.names[1]] as [string, string], score: [home, away] as [number, number], rows: [], scoring: [], foot: `Referee: ${m.referee.label}` };
+    const base = { names: [SIDES.names[0], SIDES.names[1]] as [string, string], score: [home, away] as [number, number], rows: [], scoring: [], quote: '', foot: `Referee: ${m.referee.label}` };
     if (m.phase === 'final' && this.finalPage === 'stars') {
       const shown = starsShown(this.starTime);
       return {
         ...base,
         title: `Three stars${how}`,
-        stars: (this.stars ?? []).map((star, i) => ({ title: `${['1st', '2nd', '3rd'][i]} star`, name: this.roster[star.index] ? fullLine(this.roster[star.index] as RosterPlayer) : '', line: `${star.goalie ? 'Goalie - ' : ''}${star.line}`, index: star.index, team: star.team, up: starUp(i, shown) })),
+        stars: (this.stars ?? []).map((star, i) => ({ title: `${['1st', '2nd', '3rd'][i]} star`, name: this.roster[star.index] ? calledLine(this.roster[star.index] as RosterPlayer, this.who[star.index]) : '', line: `${star.goalie ? 'Goalie - ' : ''}${star.line}`, prize: PRIZES[i] ?? '', index: star.index, team: star.team, up: starUp(i, shown) })),
         prompt: say(shown < 3 ? 'next star' : 'game summary'),
       };
     }
     const over = m.phase === 'final';
+    const tab = barTab(m, [home, away], this.falls);
+    // The losers pay, whatever the tab says; the winners remember it for them.
+    const buying = m.winner === null ? '' : `${SIDES.names[m.winner === 0 ? 1 : 0]} are buying`;
     return {
       ...base,
+      foot: over && buying ? buying : `${nightClock(m, MATCH.periodSeconds)}. Referee: ${m.referee.label}`,
+      quote: over ? this.lastWord : '',
       title: over ? `Final${how}` : m.period >= 3 ? 'Tied after three' : `End of the ${periodText(m.period)} period`,
       stars: null,
-      rows: [['Shots', a.shots, b.shots], ['Saves', a.saves, b.saves], ['Faceoffs', a.faceoffs, b.faceoffs], ['Takeaways', a.takeaways, b.takeaways], ['Penalty minutes', a.pim, b.pim], ['Power play goals', a.powerPlayGoals, b.powerPlayGoals]],
+      rows: [['Shots', a.shots, b.shots], ['Saves', a.saves, b.saves], ['Faceoffs', a.faceoffs, b.faceoffs], ['Takeaways', a.takeaways, b.takeaways], ['Penalty minutes', a.pim, b.pim], ['Falls', this.falls[0], this.falls[1]], ['Bar tab, rounds', tab[0], tab[1]]],
       scoring: scoringLines(m, this.roster, 7),
       prompt: say(over ? (this.season ? 'back to the season' : 'play again') : m.period >= 3 ? 'sudden death' : 'next period'),
     };
@@ -988,6 +1075,7 @@ export class SkatingScene extends Phaser.Scene {
         score: [home, away],
         period: periodText(m.period),
         clock: clockText(m.clock),
+        night: nightClock(m, m.period > MATCH.periods ? MATCH.overtimeSeconds : MATCH.periodSeconds),
         extra: upBy !== 0 ? { text: `Power play ${clockText(left)}`, team: upBy > 0 ? 0 : 1 } : m.penalties.length ? { text: 'Even, both short', team: -1 } : null,
         marks: null,
       });
@@ -995,7 +1083,7 @@ export class SkatingScene extends Phaser.Scene {
     if (this.drawNote.time > 0 && m.phase === 'play') {
       this.hudLast.setText(fontText(this.drawNote.text));
     } else if (m.penalties.length) {
-      this.hudLast.setText(fontText(penaltyClockLine(m, this.roster)));
+      this.hudLast.setText(fontText(penaltyClockLine(m, this.rink3d ? this.asCalled() : this.roster)));
     } else if (m.phase === 'faceoff' || m.phase === 'draw') {
       this.hudLast.setText(fontText(m.reason === 'start' || m.reason === 'period' ? `Referee: ${m.referee.label}` : ''));
     } else {
@@ -1045,7 +1133,14 @@ export class SkatingScene extends Phaser.Scene {
     if (!show) return;
     if (starPage) {
       // Picked once, when the game ends.
-      this.stars ??= threeStars(m, [home, away]);
+      if (!this.stars) {
+        this.stars = threeStars(m, [home, away]);
+        // The first man off the ice with something to say: usually one of the losers.
+        const sore = this.seed % 3 !== 0;
+        const side = sore ? (m.winner === 0 ? 1 : 0) : (m.winner ?? 0);
+        const at = side * 5 + (this.seed % 5);
+        this.lastWord = this.talk ? `“${this.talk.quote(!sore)}” ${this.callName(at)}, ${SIDES.short[side]}` : '';
+      }
       const result = `Final: ${SIDES.names[0]} ${home}  ${SIDES.names[1]} ${away}${so ? ' (shootout)' : m.period > 3 ? ' (overtime)' : ''}`;
       const prompt = shown < 3 ? (isTouch() ? 'Shoot: next star' : 'Space: next star') : isTouch() ? 'Shoot: game summary' : 'Space: game summary';
       this.panelLines.forEach((line, i) => line.setText(fontText(i === 0 ? 'Three stars' : i === 1 ? result : i === 16 ? prompt : '')).setTint(i === 0 ? UI.gold : i === 16 ? UI.ice : UI.white));
