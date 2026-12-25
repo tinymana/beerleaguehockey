@@ -1,4 +1,5 @@
 import './app/broadcast.css';
+import './app/touch.css';
 import { gameRules } from './app/session';
 import { readyRink } from './app/rinkCanvas';
 import { sound } from './app/sound';

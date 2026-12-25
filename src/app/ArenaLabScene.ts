@@ -12,7 +12,7 @@ import { ArenaLabPanel } from './arenaLabPanel';
 import { GAME_HEIGHT, GAME_WIDTH, SCENES, UI } from './config';
 import { addText } from './pixelFont';
 import { arenaChoice, tuning, tuningPanel } from './session';
-import { setTitleArtVisible } from './stage';
+import { loadArena } from './arenaArt';
 
 const SCROLL_SPEED = 240;
 const AUTO_SPEED = 90;
@@ -45,8 +45,11 @@ export class ArenaLabScene extends Phaser.Scene {
     super(SCENES.arenaLab);
   }
 
+  preload(): void {
+    loadArena(this);
+  }
+
   create(): void {
-    setTitleArtVisible(false);
     tuningPanel().hide();
     this.arenaRegistry = this.cache.json.get(REGISTRY_KEY) as ArenaRegistry;
     this.configId = arenaChoice.id;

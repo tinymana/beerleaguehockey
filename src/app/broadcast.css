@@ -10,16 +10,24 @@
   text-transform: uppercase;
   -webkit-font-smoothing: antialiased;
 }
-/* The unit everything is measured in: a hundredth of the height, or less where the picture is narrow. */
-#tv > div { --u: min(1cqh, 0.78cqw); position: absolute; visibility: hidden; }
+/*
+ * The unit everything is measured in: a hundredth of the height of the part the play is in, or less where that is narrow.
+ * A phone gets a bigger one: it is read at arm's length. --rink-w and --rink-h are the part above the thumbs (stage.ts);
+ * --low is what the ice below it takes up.
+ */
+#tv { --u: min(calc(var(--rink-h, 100vh) / 100), calc(var(--rink-w, 100vw) * 0.0078)); --low: calc(var(--canvas-h, 100vh) - var(--rink-h, 100vh)); --left: max(calc(var(--u) * 2.2), env(safe-area-inset-left)); --right: max(calc(var(--u) * 2.2), env(safe-area-inset-right)); --top: max(calc(var(--u) * 2.2), env(safe-area-inset-top)); }
+body.touch #tv { --u: calc(var(--rink-h, 100vh) / 82); --right: calc(62px + env(safe-area-inset-right)); }
+body.touch.portrait #tv { --u: calc(var(--rink-w, 100vw) * 0.0118); }
+@media (min-width: 740px) and (min-height: 740px) { body.touch #tv, body.touch.portrait #tv { --u: min(calc(var(--rink-h, 100vh) / 90), calc(var(--rink-w, 100vw) * 0.0086)); } }
+#tv > div { position: absolute; visibility: hidden; z-index: 1; }
 #tv > div.on { visibility: visible; }
 #tv .team0 { --t: var(--t0); --i: var(--i0); }
 #tv .team1 { --t: var(--t1); --i: var(--i1); }
 
 /* Scorebug: one strip, top left. */
 #tv .tv-bug {
-  left: calc(var(--u) * 2.2);
-  top: calc(var(--u) * 2.2);
+  left: var(--left);
+  top: var(--top);
   display: flex;
   flex-wrap: wrap;
   width: max-content;
@@ -36,7 +44,7 @@
 #tv .tv-bug .extra { width: max-content; padding: calc(var(--u) * 0.7) calc(var(--u) * 1.8); font-size: calc(var(--u) * 2.6); font-weight: 800; background: #f0b21a; color: #14171c; border-left: calc(var(--u) * 0.9) solid var(--t, #f0b21a); font-variant-numeric: tabular-nums; }
 
 /* The man you are: bottom left. */
-#tv .tv-plate { left: calc(var(--u) * 2.2); bottom: calc(var(--u) * 2.2); display: flex; align-items: stretch; min-width: calc(var(--u) * 34); padding-bottom: calc(var(--u) * 0.7); background: linear-gradient(rgba(26, 30, 37, 0.94), rgba(14, 16, 21, 0.94)); filter: drop-shadow(0 calc(var(--u) * 0.3) calc(var(--u) * 0.8) rgba(0, 0, 0, 0.45)); }
+#tv .tv-plate { left: var(--left); bottom: calc(var(--u) * 2.2 + var(--low)); display: flex; align-items: stretch; min-width: calc(var(--u) * 34); padding-bottom: calc(var(--u) * 0.7); background: linear-gradient(rgba(26, 30, 37, 0.94), rgba(14, 16, 21, 0.94)); filter: drop-shadow(0 calc(var(--u) * 0.3) calc(var(--u) * 0.8) rgba(0, 0, 0, 0.45)); }
 #tv .tv-plate .number { display: flex; align-items: center; justify-content: center; min-width: calc(var(--u) * 7.4); background: var(--t0); color: var(--i0); font-weight: 800; font-size: calc(var(--u) * 5.4); }
 #tv .tv-plate .words { padding: calc(var(--u) * 1) calc(var(--u) * 1.8) calc(var(--u) * 0.8) calc(var(--u) * 1.4); }
 #tv .tv-plate .name { font-weight: 800; font-size: calc(var(--u) * 3.4); }
@@ -47,7 +55,7 @@
 #tv .tv-plate .meter[data-mode='shot']::after { background: #f0b21a; }
 #tv .tv-plate .meter[data-mode='full']::after { background: #e5342b; }
 
-#tv .tv-note { right: calc(var(--u) * 2.2); top: calc(var(--u) * 2.2); padding: calc(var(--u) * 0.9) calc(var(--u) * 2); font-size: calc(var(--u) * 2.7); letter-spacing: 0.03em; white-space: nowrap; background: rgba(14, 16, 21, 0.86); border-bottom: calc(var(--u) * 0.4) solid #f0b21a; }
+#tv .tv-note { right: var(--right); top: var(--top); padding: calc(var(--u) * 0.9) calc(var(--u) * 2); font-size: calc(var(--u) * 2.7); letter-spacing: 0.03em; white-space: nowrap; background: rgba(14, 16, 21, 0.86); border-bottom: calc(var(--u) * 0.4) solid #f0b21a; }
 #tv .tv-hint { right: calc(var(--u) * 2.2); bottom: calc(var(--u) * 2.2); font-size: calc(var(--u) * 2.3); letter-spacing: 0.03em; white-space: pre; padding: calc(var(--u) * 0.8) calc(var(--u) * 1.4); background: rgba(14, 16, 21, 0.72); color: #dfe4ea; }
 #tv .tv-banner { left: 50%; top: calc(var(--u) * 24); transform: translateX(-50%) skewX(-8deg); padding: calc(var(--u) * 1.2) calc(var(--u) * 4); font-weight: 800; font-size: calc(var(--u) * 7.4); letter-spacing: 0.02em; white-space: nowrap; background: linear-gradient(#20252d, #0f1216); border-left: calc(var(--u) * 1) solid #f0b21a; }
 #tv .tv-banner.enter, #tv .tv-note.enter { animation: tv-in 0.18s ease-out; }
@@ -58,7 +66,7 @@
 #tv .tv-tag { color: #ffd257; }
 
 /* Goal and penalty: a lower third. */
-#tv .tv-card { left: 50%; bottom: calc(var(--u) * 9); transform: translateX(-50%); display: flex; width: calc(var(--u) * 92); max-width: 94cqw; height: calc(var(--u) * 21); background: linear-gradient(#1d222a, #0f1216); filter: drop-shadow(0 calc(var(--u) * 0.6) calc(var(--u) * 1.6) rgba(0, 0, 0, 0.55)); }
+#tv .tv-card { left: 50%; bottom: calc(var(--u) * 9 + var(--low)); transform: translateX(-50%); display: flex; width: calc(var(--u) * 92); max-width: 94cqw; height: calc(var(--u) * 21); background: linear-gradient(#1d222a, #0f1216); filter: drop-shadow(0 calc(var(--u) * 0.6) calc(var(--u) * 1.6) rgba(0, 0, 0, 0.55)); }
 #tv .tv-card.enter { animation: tv-up 0.32s cubic-bezier(0.2, 0.9, 0.3, 1); }
 #tv .tv-face { position: relative; overflow: hidden; flex: none; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--t) 60%, #cfd6de), color-mix(in srgb, var(--t) 80%, #000)); }
 #tv .tv-face img { position: absolute; left: 0; bottom: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -105,23 +113,31 @@
 @keyframes tv-up { from { opacity: 0; transform: translateX(-50%) translateY(calc(var(--u) * 6)); } }
 @media (prefers-reduced-motion: reduce) { #tv * { animation: none !important; } }
 
-/* Held sideways, the Menu button has the corner, so the scorebug starts after it. */
-body.touch.touch-playing:not(.portrait) #tv .tv-bug { left: calc(84px + env(safe-area-inset-left, 0px)); }
+/* A card or a panel can be tapped to get past it. */
+#tv .tv-card.on, #tv .tv-panel.on { pointer-events: auto; cursor: pointer; }
+body.touch #tv .tv-panel .foot { align-items: center; }
+body.touch #tv .tv-panel .foot .prompt { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px; background: #d3222e; color: #fff; font-weight: 800; font-size: max(19px, calc(var(--u) * 3.4)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.28), 0 4px 0 #7c0e17; }
 
-/* The touch controls, dressed to sit over this picture. Sizes and places are index.html's. */
-body.rink3d #touch-controls .tc-stick,
-body.rink3d #touch-controls .tc-button {
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  border-radius: 50%;
-  background: rgba(16, 20, 27, 0.42);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
-  color: #fff;
-  font-family: 'Barlow Condensed', 'Arial Narrow', sans-serif;
-  font-weight: 800;
-  font-size: 19px;
-  letter-spacing: 0.04em;
-}
-body.rink3d #touch-controls .tc-knob { border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.88); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4); }
-body.rink3d #touch-controls .tc-button.down { background: rgba(255, 255, 255, 0.82); color: #14171c; }
-body.rink3d #touch-controls #tc-shoot { border-color: #f0b21a; }
-body.rink3d #touch-controls #tc-menu { border-radius: 6px; font-size: 16px; }
+/* Held sideways a card goes between the thumbs. */
+body.touch.touch-playing:not(.portrait) #tv .tv-card { left: calc(50% - 40px); width: min(calc(var(--u) * 92), calc(100cqw - 420px)); }
+body.touch.lefty.touch-playing:not(.portrait) #tv .tv-card { left: calc(50% + 40px); }
+
+/* Held upright: notes go under the scorebug, and panels stack and take the whole screen. */
+body.touch.portrait #tv .tv-note { right: auto; left: var(--left); top: calc(var(--top) + var(--u) * 6.6); }
+body.touch.portrait #tv .tv-bug:has(.extra) ~ .tv-note { top: calc(var(--top) + var(--u) * 11.4); }
+body.touch.portrait #tv .tv-banner { top: calc(var(--u) * 26); font-size: calc(var(--u) * 8.4); }
+body.touch.portrait #tv .tv-card { --u: calc(var(--rink-w) * 0.0104); bottom: calc(var(--u) * 3 + var(--low)); height: calc(var(--u) * 23.5); }
+body.touch.portrait #tv .tv-card .detail { font-size: calc(var(--u) * 3.5); }
+body.touch.portrait #tv .tv-card .foot { font-size: calc(var(--u) * 3.1); }
+body.touch.portrait #tv .tv-panel { --u: calc(var(--rink-w) * 0.0128); width: calc(100cqw - 20px); max-width: none; }
+body.touch.portrait #tv .tv-panel .body { flex-direction: column; gap: 0; }
+body.touch.portrait #tv .tv-panel .scoring { font-size: calc(var(--u) * 3.1); }
+body.touch.portrait #tv .tv-panel .stars { flex-direction: column; gap: 8px; }
+body.touch.portrait #tv .tv-panel .star { display: flex; }
+body.touch.portrait #tv .tv-panel .star .tv-face { width: calc(var(--u) * 20); height: calc(var(--u) * 21); }
+body.touch.portrait #tv .tv-panel .star .words { align-self: center; }
+body.touch.portrait #tv .tv-panel .star .head { font-size: calc(var(--u) * 3.1); }
+body.touch.portrait #tv .tv-panel .star .name { font-size: calc(var(--u) * 4.6); }
+body.touch.portrait #tv .tv-panel .star .detail { font-size: calc(var(--u) * 3.3); }
+body.touch.portrait #tv .tv-panel .foot { flex-direction: column; gap: 10px; align-items: stretch; font-size: calc(var(--u) * 3); }
+body.touch.portrait #tv .tv-panel .foot .words { text-align: center; }

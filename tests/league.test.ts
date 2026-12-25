@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { historyLines, leagueLine, pickLines, prospectLine, prospectStrengths, retiredLine, rosterLines, stageTitle } from '../src/app/seasonGame';
+import { historyView, leagueFacts, pickView, prospectView, rosterView, stageTitle } from '../src/app/seasonView';
 import { startingArchetypesFor } from '../src/dynasty/archetypes';
 import { confirmDraft, currentRatings, emptyDraft, emptyStore } from '../src/dynasty/createdPlayer';
 import type { CreatedPlayer } from '../src/dynasty/createdPlayer';
 import { isTaken, onTheClock, openPlaces } from '../src/dynasty/draft';
-import type { Prospect } from '../src/dynasty/draft';
 import { overall } from '../src/dynasty/development';
 import { INFLUENCES } from '../src/dynasty/influences';
 import { playStylesFor } from '../src/dynasty/playStyles';
@@ -190,11 +189,10 @@ describe('a league that carries over (Decision 104)', () => {
     const stayed = old.filter((p) => s.teams[p.team]?.players[p.place]?.last === start.teams[p.team]?.players[p.place]?.last);
     expect(stayed.length).toBeGreaterThan(0);
     expect(level(s, stayed)).toBeLessThan(level(start, stayed));
-    // The words for the screen fit the right-hand column.
-    const lines = historyLines(s, 3);
-    expect(lines.length).toBe(3);
-    expect(lines[0]).toMatch(/^S5 \w+ won\. You \d+(st|nd|rd|th) \d+-\d+-\d+$/);
-    for (const text of [...lines, leagueLine(s)]) expect(text.length * 6).toBeLessThanOrEqual(206);
+    const lines = historyView(s);
+    expect(lines.length).toBe(5);
+    expect(lines[0]).toMatch(/^Season 5: the \w+ won\. You were \d+(st|nd|rd|th), \d+-\d+-\d+\.$/);
+    expect(leagueFacts(s)[0]).toMatch(/^Average age \d\d\.\d\.$/);
   });
 
   it('a created player carries his career into the next season of the same league, and is not aged by the league yet', () => {
@@ -258,7 +256,7 @@ describe('a league that carries over (Decision 104)', () => {
       s = next;
     }
     expect(seen).toBeGreaterThan(0);
-    expect(retiredLine(s).length * 6).toBeLessThanOrEqual(206);
+    expect(leagueFacts(s)[1]).toMatch(/^Retired last summer: /);
   });
 
   it('the player drafts for his team: a legal pick joins at the place he chose; a taken prospect, a wrong place or the created player is refused', () => {
@@ -278,9 +276,15 @@ describe('a league that carries over (Decision 104)', () => {
     // A half-finished draft saves and loads; a damaged one is refused.
     expect(parseSeason(serializeSeason(summer))).toEqual(summer);
     expect(() => parseSeason(JSON.stringify({ ...summer, draft: { prospects: 3 } }))).toThrow(/draft/);
-    // The words fit: 6 px a letter, the left column 264 px and the draft's right column 180.
-    d.prospects.forEach((p) => expect((prospectLine(p).length + 2) * 6).toBeLessThanOrEqual(264));
-    for (const text of [...rosterLines(after, after.userTeam), ...pickLines(after, 8), ...prospectStrengths(d.prospects[0] as Prospect, 4)]) expect(text.length * 6).toBeLessThanOrEqual(180);
+    // The draft page: every prospect has a grade and strong points, best first, and the picks are newest first.
+    d.prospects.forEach((_, i) => {
+      const p = prospectView(summer, i);
+      expect('ABCD').toContain(p.grade);
+      expect(p.strengths.every((g, k) => k === 0 || g.now <= (p.strengths[k - 1]?.now ?? 0))).toBe(true);
+    });
+    expect(rosterView(after, after.userTeam).map((p) => p.place)).toEqual(['C', 'LW', 'RW', 'LD', 'RD', 'G']);
+    expect(rosterView(after, after.userTeam)[place]?.name).toContain(d.prospects[free]?.player.last);
+    expect(pickView(after, 3).length).toBe(3);
   });
 
   it('a version 3 league in the middle of its nine-game season is brought up to date and plays on, with six in the playoffs', () => {

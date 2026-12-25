@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { STANDINGS_HEAD, gameSeed, gameSides, lastResults, nextLine, resultFromMatch, resultLine, scorerLines, stageTitle, standingsLines } from '../src/app/seasonGame';
+import { gameSeed, gameSides, resultFromMatch } from '../src/app/seasonGame';
+import { fixtureView, leaderView, resultViews, stageTitle, tableView } from '../src/app/seasonView';
 import { GOALIE_INDEX } from '../src/dynasty/pickupRoster';
 import { newSeason, nextUserGame, recordResult, resultProblems, seasonStage, simulateGame } from '../src/dynasty/season';
 import type { SeasonState } from '../src/dynasty/season';
@@ -63,28 +64,31 @@ describe('season games on the ice (Decision 102)', () => {
     }
   });
 
-  it('the words on the season screen fit their columns (6 px a letter)', () => {
+  it('the season screen says what is next, who leads and what happened, from the first round to the last', () => {
     let s = newSeason(42, null);
     expect(stageTitle(s)).toBe('Season 1  Round 1 of 18');
-    expect(lastResults(s)).toEqual({ title: '', lines: [] });
-    expect(nextLine(s)).toMatch(/^Next game: \w+ at \w+$/);
+    expect(resultViews(s)).toEqual([]);
+    expect(fixtureView(s)).toMatchObject({ what: 'Next game', where: 'Round 1' });
     for (let i = 0; i < 30 && nextUserGame(s); i++) {
       const game = nextUserGame(s);
       if (!game) break;
+      const f = fixtureView(s);
+      // His own team first, and one of the two at home.
+      expect(f.sides[0]?.team).toBe(s.userTeam);
+      expect(f.sides.map((x) => x.right).sort()).toEqual(['Away', 'Home']);
+      expect(f.sides.find((x) => x.right === 'Home')?.team).toBe(game.home);
       s = recordResult(s, game.id, simulateGame(s, game)).state;
-      // Left column is 240 px, the right one 200 px.
-      for (const row of standingsLines(s)) expect(row.text.length).toBe(STANDINGS_HEAD.length);
-      for (const row of scorerLines(s, 6)) expect(row.text.length * 6).toBeLessThanOrEqual(240);
-      for (const text of lastResults(s).lines) expect(text.length * 6).toBeLessThanOrEqual(200);
-      expect(nextLine(s).length * 6).toBeLessThanOrEqual(440);
+      expect(tableView(s).filter((r) => r.mine).length).toBe(1);
+      const leaders = leaderView(s, 20);
+      expect(leaders.every((r, k) => r.points === r.goals + r.assists && (k === 0 || r.points <= (leaders[k - 1]?.points ?? 0)))).toBe(true);
+      expect(resultViews(s)[0]?.games.length).toBeGreaterThan(0);
     }
     expect(seasonStage(s)).toBe('complete');
     expect(stageTitle(s)).toBe('Season 1 is over');
-    expect(nextLine(s)).toMatch(/^Champions: /);
-    expect(lastResults(s).title).toBe('Playoffs');
-    expect(lastResults(s).lines.length).toBe(5);
-    const first = s.games[0];
-    if (first) expect(resultLine(s, first)).toMatch(/^[A-Z]{3} \d+  [A-Z]{3} \d+/);
-    expect(standingsLines(s).length).toBe(10);
+    expect(['Champions', 'You won it']).toContain(fixtureView(s).what);
+    const groups = resultViews(s);
+    expect(groups.slice(0, 3).map((g) => [g.title, g.games.length])).toEqual([['The final', 1], ['Semifinals', 2], ['First round', 2]]);
+    expect(groups.length).toBe(6);
+    expect(tableView(s).length).toBe(10);
   });
 });

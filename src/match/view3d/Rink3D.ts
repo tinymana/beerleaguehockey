@@ -26,6 +26,8 @@ import { Resurfacer } from './resurfacer';
 
 /** A little larger than life beside the net, so a man reads at this distance. */
 const SCALE = 1.1;
+/** From this many pixels tall a man is drawn as finely as he was sculpted; under it nobody could tell. */
+const FINE_FROM = 190;
 
 export interface Player3D { number: number; hand: 1 | -1; name: string }
 
@@ -602,7 +604,6 @@ export class Rink3D {
     if (star && !star.out) Object.assign(aim, { x: star.x, y: star.y + 6 });
     this.view = followCamera(this.view, aim, f.dt, stopped && !star ? CAMERA3D.stroll : CAMERA3D.follow);
     this.arena.showNearRail(this.close < 0.12);
-    this.arena.seenFrom(this.camera.position.y);
     const near = this.close * this.close * (3 - 2 * this.close);
     this.kick = Math.max(0, this.kick - f.dt * 12);
     const shake = Math.sin(this.time * 61) * this.kick;
@@ -613,6 +614,7 @@ export class Rink3D {
     const [cx, cz] = [this.view.x - rink.centerX, this.view.y - rink.centerY];
     this.camera.position.set(cx + shake * 0.5 + breath, Math.sin(pitch) * away + shake * 0.7, cz + Math.cos(pitch) * away);
     this.camera.lookAt(cx + breath * 0.6, 5 + 9 * near, cz);
+    this.arena.seenFrom(this.camera.position.y);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.target.set(cx + breath * 0.6, 5 + 9 * near, cz);
@@ -635,10 +637,11 @@ export class Rink3D {
       this.ice.reflect(this.scene, this.camera, this.target);
       for (const p of people) p.mirror(false);
       away.forEach((o, i) => (o.visible = seen[i] as boolean));
-      // Then leave out the fine copy of anyone who is not in the picture.
+      // Then leave out anyone who is not in the picture, and draw the rest as finely as their size in it deserves.
+      const tall = (this.size.h * this.size.share * 25 * SCALE) / (2 * Math.tan((CAMERA3D.fov * Math.PI) / 360));
       for (const p of people) {
         const at = this.toScreen(p.root.position.x + this.sim.rink.centerX, p.root.position.z + this.sim.rink.centerY, 12);
-        p.show(at.x > -0.12 && at.x < 1.12 && at.y > -0.16 && at.y < 1.18 / this.size.share);
+        p.show(at.x > -0.12 && at.x < 1.12 && at.y > -0.16 && at.y < 1.18 / this.size.share, tall / this.camera.position.distanceTo(p.root.position) > FINE_FROM);
       }
     }
     this.lens.draw(this.scene, this.camera, this.time);
@@ -665,7 +668,7 @@ export class Rink3D {
     root.rotation.y = 0.28;
     root.visible = true;
     figure.pose({ ...refereeKeys({ time: 2, speed: 0, stride: 0, signal: null, dropping: false, gaze: -0.12 }), look: [-0.12, 0.02, 1] }, 0, 0);
-    figure.show(true);
+    figure.show(true, true);
     studio.add(root);
     const eye = new THREE.PerspectiveCamera(15, w / h, 1, 400);
     eye.position.set(0, 25.5, 48);

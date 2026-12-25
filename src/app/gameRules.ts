@@ -18,13 +18,17 @@ export interface GameRules {
   level: number;
   /** The 2.5D rink, or the overhead one from the supplied art. For every game, not only Pick-Up. */
   view3d: boolean;
+  /** How much of the 2.5D picture to draw. Auto starts with the best this machine should manage and eases off if it struggles. */
+  picture: number;
   sound: boolean;
+  /** Touch controls: the stick under the left thumb, or the right. */
+  lefty: boolean;
 }
 
 export type RuleKey = keyof GameRules;
 
 /** What a new player gets: the creative director's rulings (Decisions 86, 95). */
-export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, sound: true };
+export const DEFAULT_RULES: Readonly<GameRules> = { periodSeconds: 180, icing: true, offside: true, penalties: true, overtimeSeconds: 120, overtimeSkaters: 3, level: 1, view3d: true, picture: 0, sound: true, lefty: false };
 
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const onOff = (v: number | boolean): string => (v ? 'On' : 'Off');
@@ -35,33 +39,30 @@ export interface RuleRow {
   /** The values offered, in order. */
   choices: readonly (number | boolean)[];
   show: (value: number | boolean) => string;
+  /** The rules of a Pick-Up game, or how the game runs on this machine. */
+  group: 'rules' | 'machine';
+  /** Only means something on a touch screen. */
+  touch?: boolean;
 }
 
 export const RULE_ROWS: readonly RuleRow[] = [
-  { key: 'level', label: 'Skill level', choices: [0, 1, 2], show: (v) => LEVELS[SKILL_LEVELS[Number(v)] ?? 'silver'].label },
-  { key: 'periodSeconds', label: 'Period length', choices: [60, 120, 180, 300], show: (v) => clock(Number(v)) },
-  { key: 'icing', label: 'Icing', choices: [true, false], show: onOff },
-  { key: 'offside', label: 'Offside', choices: [true, false], show: onOff },
-  { key: 'penalties', label: 'Penalties', choices: [true, false], show: onOff },
-  { key: 'overtimeSeconds', label: 'Overtime', choices: [0, 60, 120, 180], show: (v) => (v ? clock(Number(v)) : 'Off') },
-  { key: 'overtimeSkaters', label: 'Overtime skaters', choices: [3, 4, 5], show: (v) => `${v} on ${v}` },
-  { key: 'view3d', label: 'Rink view', choices: [true, false], show: (v) => (v ? '2.5D' : 'Classic') },
-  { key: 'sound', label: 'Sound', choices: [true, false], show: onOff },
+  { key: 'level', label: 'Skill level', choices: [0, 1, 2], show: (v) => LEVELS[SKILL_LEVELS[Number(v)] ?? 'silver'].label, group: 'rules' },
+  { key: 'periodSeconds', label: 'Period length', choices: [60, 120, 180, 300], show: (v) => clock(Number(v)), group: 'rules' },
+  { key: 'icing', label: 'Icing', choices: [true, false], show: onOff, group: 'rules' },
+  { key: 'offside', label: 'Offside', choices: [true, false], show: onOff, group: 'rules' },
+  { key: 'penalties', label: 'Penalties', choices: [true, false], show: onOff, group: 'rules' },
+  { key: 'overtimeSeconds', label: 'Overtime', choices: [0, 60, 120, 180], show: (v) => (v ? clock(Number(v)) : 'Off'), group: 'rules' },
+  { key: 'overtimeSkaters', label: 'Overtime skaters', choices: [3, 4, 5], show: (v) => `${v} on ${v}`, group: 'rules' },
+  { key: 'view3d', label: 'Rink view', choices: [true, false], show: (v) => (v ? 'Broadcast' : 'Classic'), group: 'machine' },
+  { key: 'picture', label: 'Picture', choices: [0, 1, 2], show: (v) => ['Auto', 'Best', 'Fast'][Number(v)] ?? 'Auto', group: 'machine' },
+  { key: 'sound', label: 'Sound', choices: [true, false], show: onOff, group: 'machine' },
+  { key: 'lefty', label: 'Stick', choices: [false, true], show: (v) => (v ? 'Right thumb' : 'Left thumb'), group: 'machine', touch: true },
 ];
 
-/** The next (or previous) choice for one rule, wrapping round. A value that is not on the list starts from the default. */
-export function cycleRule(rules: GameRules, key: RuleKey, step: 1 | -1): GameRules {
-  const row = RULE_ROWS.find((r) => r.key === key);
-  if (!row) return rules;
-  const at = row.choices.indexOf(rules[key]);
-  const from = at === -1 ? row.choices.indexOf(DEFAULT_RULES[key]) : at;
-  const next = row.choices[(from + step + row.choices.length) % row.choices.length];
-  return { ...rules, [key]: next } as GameRules;
-}
-
-/** "Period length" and "3:00", for one row of the screen. */
-export function ruleText(rules: GameRules, row: RuleRow): [string, string] {
-  return [row.label, row.show(rules[row.key])];
+/** The rules put back to the rulings. How the game runs on this machine (picture, sound, thumbs) is left alone. */
+export function standardRules(rules: GameRules): GameRules {
+  const back = Object.fromEntries(RULE_ROWS.filter((r) => r.group === 'rules').map((r) => [r.key, DEFAULT_RULES[r.key]]));
+  return { ...rules, ...back };
 }
 
 /** Read saved rules, keeping only values that are on the lists; anything else falls back to the default. Never throws. */
@@ -82,7 +83,8 @@ export function parseRules(text: string | null): GameRules {
   return out;
 }
 
-export const isDefault = (rules: GameRules): boolean => RULE_ROWS.every((r) => rules[r.key] === DEFAULT_RULES[r.key]);
+/** Are these the standard rules? */
+export const isDefault = (rules: GameRules): boolean => RULE_ROWS.every((r) => r.group !== 'rules' || rules[r.key] === DEFAULT_RULES[r.key]);
 
 /** Put the lengths into the game's match data, and return the on-off switches for the simulation. Call before a game is set up. */
 export function applyRules(rules: GameRules): { icing: boolean; offside: boolean; penalties: boolean } {

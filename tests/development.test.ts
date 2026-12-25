@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { developmentLines, gameSides } from '../src/app/seasonGame';
+import { gameSides } from '../src/app/seasonGame';
+import { myPlayerView } from '../src/app/seasonView';
 import { startingArchetypesFor } from '../src/dynasty/archetypes';
 import { confirmDraft, currentRatings, emptyDraft, emptyStore, parseStore, repairCareer, serializeStore } from '../src/dynasty/createdPlayer';
 import type { CreatedPlayer } from '../src/dynasty/createdPlayer';
@@ -102,12 +103,12 @@ describe('player development (Decision 103)', () => {
     if (!next) throw new Error('no game');
     expect(gameSides(s, next).roster[at.place]?.ratings).toEqual(ratingsNow(s, at.team, at.place));
     expect(s.teams[at.team]?.players[at.place]?.ratings).toEqual(player.dna.start);
-    // The screen's lines fit the right-hand column (200 px, 6 px a letter).
-    const lines = developmentLines(s);
-    expect(lines[0]).toMatch(/Rhodes$/);
-    expect(lines[1]).toMatch(/^3 GP/);
-    for (const text of lines) expect(text.length * 6).toBeLessThanOrEqual(200);
-    expect(developmentLines(newSeason(42, null))).toEqual([]);
+    // What the season screen says about him.
+    const card = myPlayerView(s);
+    expect(card?.name).toMatch(/Rhodes$/);
+    expect(card?.line[0]).toEqual({ label: 'Games', value: '3' });
+    expect(card?.gains.every((g) => (g.gain ?? 0) > 0 && g.now <= (g.cap ?? 0) + 0.001)).toBe(true);
+    expect(myPlayerView(newSeason(42, null))).toBeNull();
   });
 
   it('a finished season goes into his career once: better ratings, his games and points, and a second count changes nothing', () => {
@@ -174,9 +175,7 @@ describe('player development (Decision 103)', () => {
     const s = simToEnd(newSeason(42, goalie));
     const at = createdPlace(s);
     expect(at?.place).toBe(5);
-    const lines = developmentLines(s);
-    expect(lines[1]).toMatch(/GP in goal$/);
-    for (const text of lines) expect(text.length * 6).toBeLessThanOrEqual(200);
+    expect(myPlayerView(s)?.line[0]?.label).toBe('Games in goal');
     const after = bankSeason(goalie, s);
     expect(after.career?.seasons).toEqual([42]);
     expect(after.career?.ratings.reflexes ?? 0).toBeGreaterThan(goalie.dna.start.reflexes ?? 0);

@@ -42,7 +42,8 @@ export function darkKit(colour: number): Kit {
 /** White, trimmed in the team colour. */
 export function whiteKit(colour: number): Kit {
   const c = luma(colour) > 0.8 ? 0x5c6b86 : colour;
-  return { jersey: WHITE, trim: c, accent: shade(c, 0.6), number: c, pants: shade(c, 0.5), helmet: WHITE, socks: WHITE, gloves: shade(c, 0.75) };
+  // A pale colour makes a number nobody can read on white.
+  return { jersey: WHITE, trim: c, accent: shade(c, 0.6), number: luma(c) > 0.5 ? shade(c, 0.55) : c, pants: shade(c, 0.5), helmet: WHITE, socks: WHITE, gloves: shade(c, 0.75) };
 }
 
 /** The home side in its colour and the visitors in white, unless the home side is the white one. */

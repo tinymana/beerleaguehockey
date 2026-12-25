@@ -2,6 +2,35 @@
 
 Newest first. Player-facing notes for the website live in `site/devnotes.json`.
 
+## 0.28.0 - 2026-12-24 - In your hand
+
+333 tests. Creative director: "we need this mobile first" (Decision 114); "place is a public skate place usually 2 sections of bleachers and max 10 people unless playoffs" (Decision 115); "models are meh" (Decision 116). The game underneath is untouched: no file in `src/match/sim` changed, so rules, speeds and rates are those of v0.27.0.
+
+### Mobile first
+On a phone the ice was the only screen that worked: every menu was a shrunken desktop picture with 9 px targets, and phones got a poorer rink.
+- **Every off-ice screen is rebuilt for a thumb:** title, Options, credits, Season, the draft and Create a Player. One layout each for a phone upright, a phone sideways, a tablet and a computer. Nothing to press is under 44 px, no text under 14 px, the main button is always at the bottom. Arrow keys, a gamepad and a mouse work on all of them. Questions come up on a sheet, and nothing is thrown away on one tap.
+- **Create a Player** is seven steps with Next in one place, the phone's own keyboard for names, and a page for each saved player. A gamepad gets letters to pick from.
+- **Season:** the next game with Play and Simulate, then the table, leaders, results and your own player. The draft opens a sheet for each prospect.
+- **On the ice:** upright, the picture fills the whole screen and the ice runs on down behind your thumbs. The stick comes up wherever the thumb lands and follows it. Buttons are bigger and answer outside their edges. Cards and panels are tapped to get past. Scorebug, cards and panels are bigger on a phone. Options can put the stick on the right.
+- **Pause.** The corner button, Esc and Start used to end the game at once. They now open a sheet: carry on, controls, sound, start again, leave. A call, another tab or turning the phone pauses too, and the screen stays awake during a game. The first game on a machine starts with the controls.
+- **Phones get the real picture:** the good figures, shadows, reflections and glow. It softens, then falls back to the plain rink, if the phone cannot keep up. Options has Picture: Auto, Best or Fast.
+- **Lighter to load:** the overhead rink's art (hundreds of files) is only fetched for Classic; the title art has a 0.37 MB copy for phones (was 2.4 MB). It can be added to a phone's home screen.
+
+### The building (2.5D rink)
+- A town's public skating rink: painted block walls close in, rubber floor, a lit lobby window with the skate counter and snack bar, public skate and rental signs, old banners, benches, bags, skating aids for children, a drinks machine, and the scoreboard on the end wall. The ice machine's garage is behind the side wall.
+- Two sets of bleachers. Pick-Up draws 1 to 6 people, a season game 4 to 10. Playoff games fill the place and line the glass: 90, 115, then 150. The noise of the crowd goes with its size.
+
+### The players
+- Six different heads, real beards, long hair out of the back of the helmet, bellies, different heights.
+- Sweaters are finer cloth, longer, with creases, knit and a number on each arm. Four-roll gloves with tan palms, scuffed helmets, snow on the skates. Goalies have pads with knee rolls, stitching, straps and scuffs, and a catching glove with a dark pocket.
+- Each is drawn finely up close and more simply from the stands: about 610,000 triangles a frame, down from about 1,030,000 with the new figures always drawn finely.
+
+### Known issues
+- Not tried on a real phone, gamepad or graphics card: checked in phone-sized browser windows with simulated touches.
+- Season, Options and Create no longer use the supplied batch 16.11 interface kit or the pixel font: they are made in code and wait for approval (Decision 114). The kit is still in the project.
+- Classic keeps its old stands and crowd.
+- The people in the bleachers are simple figures close up, and hands show through a glove now and then.
+
 ## 0.27.0 - 2026-12-24 - Flowing skating
 
 327 tests. Creative director: "movement is still really bad ice movement should be less rigid sraight line and more smooth and flowing" (Decision 112); "slide stops are a huge thing in hockey and needs to be considered" (Decision 113).

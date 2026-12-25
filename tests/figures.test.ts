@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Sharpness } from '../src/app/rinkCanvas';
 import { RINK } from '../src/match/sim/rink';
+import { HEADS } from '../src/match/view3d/figure';
 import { CAMERA3D, acrossFor, cameraAim } from '../src/match/view3d/camera3d';
 import { MODEL_FILES, joinGroups, readModel, unpack } from '../src/match/view3d/model';
 
@@ -48,6 +49,24 @@ describe('the sculpted figures (Decision 111)', () => {
       const tris = (n: string): number => load(n).groups.reduce((a, g) => a + g.index.length / 3, 0);
       expect(tris(name)).toBeGreaterThan(25000);
       expect(tris(`${name}_lo`)).toBeLessThan(tris(name) / 2);
+    }
+  });
+});
+
+describe('who the figures are (Decision 116)', () => {
+  it('six heads with a beard for each, two heads of hair, and nobody on the ice without a face', () => {
+    for (const copy of ['', '_lo']) {
+      const groups = (n: string): string[] => load(n + copy).groups.map((g) => g.name);
+      const skater = groups('skater');
+      for (let i = 0; i < HEADS; i++) expect(skater).toEqual(expect.arrayContaining([`face${i}`, `beard${i}`]));
+      for (const name of ['skater', 'goalie', 'referee']) {
+        const has = groups(name);
+        expect(has, name).toEqual(expect.arrayContaining(['body', 'hair', 'flow', 'helmet']));
+        // Every face a figure has comes with its beard.
+        const faces = has.filter((g) => g.startsWith('face'));
+        expect(faces.length, name).toBeGreaterThan(0);
+        for (const f of faces) expect(has, name).toContain(f.replace('face', 'beard'));
+      }
     }
   });
 });

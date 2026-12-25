@@ -494,11 +494,12 @@ export class Figure {
   readonly root = new THREE.Group();
   private readonly frames: THREE.Matrix4[];
   private readonly bones: THREE.Bone[];
-  private readonly fine: THREE.SkinnedMesh;
-  /** His head and what is on it. */
-  private readonly top: THREE.SkinnedMesh;
-  /** The same man in fewer triangles: his shadow and his reflection. */
-  private readonly plain: THREE.SkinnedMesh;
+  /** Body and head as sculpted: for when the camera is near enough to tell. */
+  private readonly fine: THREE.SkinnedMesh[] = [];
+  /** The same man in fewer triangles: what is drawn from the stands, and always his shadow and his reflection. */
+  private readonly far: THREE.SkinnedMesh[];
+  private near: boolean;
+  private seenNow = true;
   private readonly visor: THREE.Mesh | null = null;
   private readonly uniforms: Uniforms;
   private readonly junk: { dispose(): void }[] = [];
@@ -506,7 +507,7 @@ export class Figure {
   private readonly unseen: THREE.Material;
 
   constructor(files: FigureModels, look: FigureLook, options: { light: boolean }) {
-    const main = options.light ? files.plain : files.fine;
+    const main = files.plain;
     const palette = colours(look);
     const print = printing(look);
     this.uniforms = {
@@ -547,14 +548,13 @@ export class Figure {
     };
     this.seen = dressed(this.uniforms);
     this.unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-    const tag = main === files.plain ? 'plain' : 'fine';
-    this.fine = mesh(main, tag, ['body'], this.seen);
-    this.top = mesh(main, tag, top, this.seen);
-    const all = files.plain.groups.map((g) => g.name).filter((g) => ['body', 'hair', 'helmet'].includes(g));
-    this.plain = mesh(files.plain, 'plain', [...all, ...files.plain.groups.map((g) => g.name).filter((g) => g.startsWith('face')).slice(0, 1)], this.unseen);
-    this.plain.castShadow = true;
-    this.plain.visible = !options.light;
-    this.fine.receiveShadow = this.top.receiveShadow = !options.light;
+    const pair = (model: Model, tag: string): THREE.SkinnedMesh[] => [mesh(model, tag, ['body'], this.seen), mesh(model, tag, top, this.seen)];
+    this.far = pair(files.plain, 'plain');
+    if (!options.light) this.fine = pair(files.fine, 'fine');
+    for (const m of [...this.far, ...this.fine]) m.receiveShadow = !options.light;
+    for (const m of this.far) m.castShadow = !options.light;
+    this.near = !options.light;
+    this.dress();
     if (look.kind !== 'goalie' && look.face === 'visor') {
       const glass = new THREE.MeshStandardMaterial({ color: 0xbfd2dc, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false });
       this.visor = new THREE.SkinnedMesh(geometryOf(`${look.kind}/visor`, main, ['visor']), glass);
@@ -576,17 +576,30 @@ export class Figure {
     this.uniforms.uFlap.value = flap;
   }
 
-  /** For the mirror pass the plain copy is what is drawn; for the picture, the fine one. */
-  mirror(on: boolean): void {
-    this.fine.visible = this.top.visible = !on;
-    this.plain.material = on ? this.seen : this.unseen;
-    if (this.visor) this.visor.visible = !on;
+  /** Which copy is drawn: the fine one up close, the plain one from the stands. Either way the plain one throws the shadow. */
+  private dress(): void {
+    const close = this.near && this.fine.length > 0;
+    for (const m of this.fine) m.visible = close && this.seenNow;
+    for (const m of this.far) m.material = close || !this.seenNow ? this.unseen : this.seen;
+    if (this.visor) this.visor.visible = this.seenNow;
   }
 
-  /** Skip the fine copy when he is nowhere in the picture. */
-  show(fine: boolean): void {
-    this.fine.visible = this.top.visible = fine;
-    if (this.visor) this.visor.visible = fine;
+  /** For the mirror pass the plain copy is what is drawn. */
+  mirror(on: boolean): void {
+    if (!on) {
+      this.dress();
+      return;
+    }
+    for (const m of this.fine) m.visible = false;
+    for (const m of this.far) m.material = this.seen;
+    if (this.visor) this.visor.visible = false;
+  }
+
+  /** Is he in the picture at all, and is he big enough in it for the fine copy to be worth it? */
+  show(seen: boolean, near: boolean): void {
+    this.seenNow = seen;
+    this.near = near;
+    this.dress();
   }
 
   dispose(): void {

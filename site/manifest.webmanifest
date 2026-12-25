@@ -3,7 +3,7 @@
   "short_name": "Beer League",
   "start_url": "./play/index.html",
   "display": "fullscreen",
-  "orientation": "landscape",
+  "orientation": "any",
   "background_color": "#05071a",
   "theme_color": "#0b1030",
   "icons": [

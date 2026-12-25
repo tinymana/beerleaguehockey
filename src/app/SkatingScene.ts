@@ -10,8 +10,11 @@ import type { GameSides } from './seasonGame';
 import { loadSeason, saveSeason } from './seasonStore';
 import { recordResult, teamColour } from '../dynasty/season';
 import type { SeasonGame, SeasonState } from '../dynasty/season';
-import { isTouch, showTouchControls, touchState } from './touchControls';
-import { pictureShare, setTitleArtVisible } from './stage';
+import { buzz, isTouch, releaseTouch, showTouchControls, touchState } from './touchControls';
+import { pictureShare } from './stage';
+import { arenaReady, loadArena } from './arenaArt';
+import { Pause } from './ui/pause';
+import { Screen, h } from './ui/kit';
 import { turnoutFor } from './turnout';
 import { directionIndex8, lerp } from '../core/math';
 import { Rng } from '../core/rng';
@@ -64,6 +67,20 @@ const SPLASH_TIME = 1.3;
 const BREAK_LOOK = 6;
 /** Have we already waited once for the 2.5D rink's files? */
 let waited = false;
+/** This browser turned out to have no 3D: every game is the overhead one. */
+let no3d = false;
+const HELP_KEY = 'blh.help.v1';
+
+/** Has whoever plays on this machine been shown the controls? Says yes from then on. */
+function firstGame(): boolean {
+  try {
+    if (window.localStorage.getItem(HELP_KEY)) return false;
+    window.localStorage.setItem(HELP_KEY, '1');
+    return true;
+  } catch {
+    return false;
+  }
+}
 /** Seconds a goalie holds a save pose. */
 const SAVE_POSE_TIME = 0.45;
 
@@ -86,6 +103,12 @@ export class SkatingScene extends Phaser.Scene {
   /** The rink without reflections, cast shadows or glow: phones, and computers the full one is too much for. */
   private plain = false;
   private sharp = new Sharpness();
+  /** The sheet over a stopped game, while there is one. */
+  private paused: Pause | null = null;
+  /** The size the paused picture was last drawn at. */
+  private still = '';
+  /** A tap on a card or a panel: the same as pressing shoot to get past it. */
+  private tapped = false;
   /** Nothing is set up yet: the 2.5D rink's files are still loading. */
   private waiting = false;
   private hud: Hud | null = null;
@@ -161,11 +184,19 @@ export class SkatingScene extends Phaser.Scene {
     super(SCENES.skating);
   }
 
+  preload(): void {
+    // Only the overhead rink needs the arena art.
+    if (!gameRules.current.view3d || no3d || (waited && !rinkModels())) loadArena(this);
+  }
+
   create(): void {
-    setTitleArtVisible(false);
+    this.paused?.close();
+    this.paused = null;
     if (gameRules.current.view3d && !waited && !rinkModels()) {
       // The figures are still on their way (a slow connection): wait for them, or for word that they are not coming.
-      addText(this, GAME_WIDTH / 2, GAME_HEIGHT / 2, 'Getting the ice ready...', UI.ice).setOrigin(0.5, 0.5);
+      const wait = new Screen('waiting', () => this.scene.start(SCENES.title));
+      wait.draw({ body: [h('p', { class: 'getting' }, 'Getting the ice ready')] });
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => wait.close());
       void readyRink().then(() => {
         waited = true;
         if (this.scene.isActive()) this.scene.restart();
@@ -233,7 +264,7 @@ export class SkatingScene extends Phaser.Scene {
     if (me) this.time.delayedCall(400, () => this.flash(`${me.number} ${me.last} is in the line-up`, 1.6));
     // The picture: the 2.5D rink, unless Classic is chosen or 3D is not to be had.
     this.colours = this.season ? [teamColour(this.season.sides.teams[0].id), teamColour(this.season.sides.teams[1].id)] : [PICKUP_COLOURS[0], PICKUP_COLOURS[1]];
-    const files = gameRules.current.view3d ? rinkModels() : null;
+    const files = gameRules.current.view3d && !no3d ? rinkModels() : null;
     const canvas = files ? rinkCanvas() : null;
     this.sharp = new Sharpness(isTouch() ? 0.6 : 0.45);
     const people = turnoutFor(this.season?.game.stage ?? null, seed);
@@ -252,8 +283,17 @@ export class SkatingScene extends Phaser.Scene {
           near: isTouch(),
         })
       : null;
-    this.plain = plainRink();
+    // The Picture option: Fast is the plain rink; Best holds on to everything; Auto starts high and eases off if it must.
+    const picture = gameRules.current.picture;
+    this.plain = picture === 2 || (picture === 0 && plainRink());
     this.rink3d = this.openRink(this.plain ? 'plain' : isTouch() ? 'phone' : 'full');
+    if (!this.rink3d && !arenaReady(this)) {
+      // No 3D here after all: go round again for the overhead rink's art.
+      no3d = true;
+      this.scene.restart();
+      this.waiting = true;
+      return;
+    }
     this.arena = this.rink3d ? null : new ArenaRenderer(this, this.cache.json.get(REGISTRY_KEY) as ArenaRegistry, arenaConfig(arenaChoice.id), rink, this.tilt);
     this.worldHeight = this.arena?.worldHeight ?? GAME_HEIGHT;
     showRink(this.rink3d !== null);
@@ -315,7 +355,8 @@ export class SkatingScene extends Phaser.Scene {
       bars.fillRect(0, GAME_HEIGHT - 12, GAME_WIDTH, 12);
       this.fixed(addText(this, 4, 3, 'Shooting practice', UI.gold));
     }
-    this.tv = this.rink3d ? new Broadcast(this.colours, (i) => this.rink3d?.portrait(i) ?? '') : null;
+    this.tapped = false;
+    this.tv = this.rink3d ? new Broadcast(this.colours, (i) => this.rink3d?.portrait(i) ?? '', () => (this.tapped = true)) : null;
     // Everything the scene itself draws over the 2.5D rink is words, and the television graphics say them.
     this.cameras.main.setVisible(this.tv === null);
     this.notePlate = this.add.rectangle(GAME_WIDTH / 2, 11, 10, 13, UI.navy, 0.85).setOrigin(0.5, 0).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
@@ -325,7 +366,7 @@ export class SkatingScene extends Phaser.Scene {
     this.hintTime = 0;
     this.hint = this.fixed(
       // Keyboard hints; on a touch screen the buttons are on the glass.
-      addText(this, GAME_WIDTH - 4, GAME_HEIGHT - (matchMode.teams ? 13 : 9), isTouch() ? '' : matchMode.teams ? 'Space:shoot  Z:pass/switch  C:burst/check' : 'Tap:wrist  Hold:slap  G:goalie  R:puck  T:5 on 5  Esc:menu', UI.ice).setOrigin(1, 0),
+      addText(this, GAME_WIDTH - 4, GAME_HEIGHT - (matchMode.teams ? 13 : 9), isTouch() ? '' : matchMode.teams ? 'Space:shoot  Z:pass/switch  C:burst/check' : 'Tap:wrist  Hold:slap  G:goalie  R:puck  T:5 on 5  Esc:pause', UI.ice).setOrigin(1, 0),
     );
     this.banner = this.fixed(addText(this, GAME_WIDTH / 2, 120, '', UI.gold, 3).setOrigin(0.5, 0.5)).setVisible(false);
     this.bannerPlate = this.add.rectangle(GAME_WIDTH / 2, 120, 10, 33, UI.navy, 0.88).setStrokeStyle(1, UI.gold, 1).setScrollFactor(0).setDepth(DEPTH_HUD).setVisible(false);
@@ -395,8 +436,27 @@ export class SkatingScene extends Phaser.Scene {
     }) as typeof this.keys;
     kb.on('keydown-T', () => this.toggleMode());
     // Phones and tablets: the on-screen stick and buttons, for as long as this scene is up.
-    showTouchControls(true, () => this.exitToMenu());
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => showTouchControls(false));
+    showTouchControls(true, () => this.pause());
+    document.body.classList.toggle('lefty', gameRules.current.lefty);
+    // Nobody plays a game they cannot see: a call, another tab, or a phone turned over stops the clock.
+    const away = (): void => {
+      if (document.hidden) this.pause();
+    };
+    const turned = (): void => this.pause();
+    document.addEventListener('visibilitychange', away);
+    if (isTouch()) window.screen.orientation?.addEventListener?.('change', turned);
+    // And a phone must not go to sleep on a breakaway.
+    let awake: { release(): Promise<void> } | null = null;
+    void (navigator as unknown as { wakeLock?: { request(kind: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen').then((lock) => (awake = lock)).catch(() => undefined);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      showTouchControls(false);
+      document.removeEventListener('visibilitychange', away);
+      window.screen.orientation?.removeEventListener?.('change', turned);
+      void awake?.release().catch(() => undefined);
+      this.paused?.close();
+      this.paused = null;
+    });
+    if (matchMode.teams && firstGame()) this.pause(true);
     kb.on('keydown-R', () => this.sim.resetPuck());
     kb.on('keydown-G', () => {
       if (matchMode.teams) return;
@@ -405,10 +465,12 @@ export class SkatingScene extends Phaser.Scene {
       for (const sprite of this.goalieSprites) sprite.setVisible(on);
     });
     kb.on('keydown-BACKTICK', () => tuningPanel().toggle());
-    kb.on('keydown-ESC', () => this.exitToMenu());
+    kb.on('keydown-ESC', () => this.pause());
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       kb.removeAllListeners();
+      // Phaser keeps swallowing the keys a scene asked for; the off-ice screens need them back.
+      kb.clearCaptures();
       tuningPanel().hide();
       this.arena?.destroy();
       this.arena = null;
@@ -424,10 +486,18 @@ export class SkatingScene extends Phaser.Scene {
   update(_time: number, deltaMs: number): void {
     if (this.waiting) return;
     const pad = readPad(this);
+    if (this.paused) {
+      this.paused.pad(pad);
+      // The picture stands still, but it still has to fit a window that changes.
+      const size = `${this.sharp.size().join()},${pictureShare()}`;
+      if (this.rink3d && size !== this.still) this.draw3d(this.rink3d, 1, 0);
+      this.still = size;
+      return;
+    }
     if (this.padSelect.pressed(pad.select)) tuningPanel().toggle();
     if (!matchMode.teams && this.padAlt.pressed(pad.alt)) this.sim.resetPuck();
     if (this.padStart.pressed(pad.start)) {
-      this.exitToMenu();
+      this.pause();
       return;
     }
 
@@ -448,7 +518,8 @@ export class SkatingScene extends Phaser.Scene {
     const phase = this.sim.match?.phase;
     if (phase === 'final') this.recordSeasonResult();
     if (phase === 'final' && this.finalPage === 'stars') this.starTime += deltaMs / 1000;
-    const go = this.padGo.pressed(input.shoot);
+    const go = this.padGo.pressed(input.shoot) || this.tapped;
+    this.tapped = false;
     // Shoot gets past the goal card once it has been read.
     if (go) this.sim.skipGoalPause();
     if (go && (phase === 'intermission' || phase === 'final')) {
@@ -486,7 +557,7 @@ export class SkatingScene extends Phaser.Scene {
       this.arena?.refreshWear();
     }
     this.sharp.note();
-    if (this.rink3d && this.sharp.struggling && !this.plain) {
+    if (this.rink3d && this.sharp.struggling && !this.plain && gameRules.current.picture !== 1) {
       this.plain = true;
       this.rink3d.dispose();
       this.rink3d = this.openRink('plain');
@@ -567,6 +638,7 @@ export class SkatingScene extends Phaser.Scene {
           this.bannerTimer = 1.2;
         }
         this.cameras.main.shake(180, 0.006);
+        buzz(90);
         // Supplied net ripple: visual only, the goal itself was already decided by the sim.
         const end = e.end === 'top' ? 'north' : 'south';
         this.arena?.setGoalState(end, 'ripple');
@@ -595,6 +667,7 @@ export class SkatingScene extends Phaser.Scene {
         // The penalty card says who and what for; nothing to flash.
       } else if (e.type === 'hit') {
         this.cameras.main.shake(90, 0.004);
+        if (e.target === this.sim.controlled || e.team === 0) buzz(30);
         if (e.clean) this.drawNote = { text: 'Big hit!', time: 1 };
       } else if (e.type === 'fall' && e.skater === this.sim.controlled) {
         this.drawNote = { text: 'Lost an edge!', time: 1 };
@@ -831,7 +904,8 @@ export class SkatingScene extends Phaser.Scene {
   /** The intermission or final panel, as the television graphics want it. */
   private panelNow(m: MatchState): TvPanel {
     const [home, away] = this.sim.score;
-    const go = isTouch() ? 'Shoot' : 'Space';
+    const go = isTouch() ? '' : 'Space: ';
+    const say = (words: string): string => (go ? `${go}${words}` : words.charAt(0).toUpperCase() + words.slice(1));
     const how = m.shootout ? ' - shootout' : m.period > 3 ? ' - overtime' : '';
     const [a, b] = m.stats;
     const base = { names: [SIDES.names[0], SIDES.names[1]] as [string, string], score: [home, away] as [number, number], rows: [], scoring: [], foot: `Referee: ${m.referee.label}` };
@@ -841,7 +915,7 @@ export class SkatingScene extends Phaser.Scene {
         ...base,
         title: `Three stars${how}`,
         stars: (this.stars ?? []).map((star, i) => ({ title: `${['1st', '2nd', '3rd'][i]} star`, name: this.roster[star.index] ? fullLine(this.roster[star.index] as RosterPlayer) : '', line: `${star.goalie ? 'Goalie - ' : ''}${star.line}`, index: star.index, team: star.team, up: starUp(i, shown) })),
-        prompt: shown < 3 ? `${go}: next star` : `${go}: game summary`,
+        prompt: say(shown < 3 ? 'next star' : 'game summary'),
       };
     }
     const over = m.phase === 'final';
@@ -851,7 +925,7 @@ export class SkatingScene extends Phaser.Scene {
       stars: null,
       rows: [['Shots', a.shots, b.shots], ['Saves', a.saves, b.saves], ['Faceoffs', a.faceoffs, b.faceoffs], ['Takeaways', a.takeaways, b.takeaways], ['Penalty minutes', a.pim, b.pim], ['Power play goals', a.powerPlayGoals, b.powerPlayGoals]],
       scoring: scoringLines(m, this.roster, 7),
-      prompt: over ? (this.season ? `${go}: back to the season` : `${go}: play again${isTouch() ? '' : '   Esc: menu'}`) : m.period >= 3 ? `${go}: sudden death` : `${go}: next period`,
+      prompt: say(over ? (this.season ? 'back to the season' : 'play again') : m.period >= 3 ? 'sudden death' : 'next period'),
     };
   }
 
@@ -1005,6 +1079,26 @@ export class SkatingScene extends Phaser.Scene {
   }
 
   /** Esc: out of a Pick-Up game to the menu; out of a season game back to the season (an unfinished game is not recorded). */
+  /** Stop the game under a sheet: carry on, start again or leave. `help` opens it on the controls. */
+  private pause(help = false): void {
+    if (this.paused || this.waiting) return;
+    releaseTouch();
+    this.still = '';
+    sound.leaveRink();
+    this.input.keyboard?.resetKeys();
+    this.input.keyboard?.disableGlobalCapture();
+    const resume = (): void => {
+      this.paused?.close();
+      this.paused = null;
+      this.input.keyboard?.enableGlobalCapture();
+      this.input.keyboard?.resetKeys();
+      // Whatever closed the sheet is not also a shot.
+      this.padGo.pressed(true);
+      this.accumulator = 0;
+    };
+    this.paused = new Pause({ resume, again: this.season ? null : () => this.scene.restart(), leave: () => this.exitToMenu(), season: this.season !== null, first: help });
+  }
+
   private exitToMenu(): void {
     const season = this.season !== null;
     seasonPlay.gameId = null;

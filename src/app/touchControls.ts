@@ -1,15 +1,17 @@
 /**
- * On-screen controls for phones and tablets: a thumb stick and three buttons, drawn as plain square
- * pixel-style blocks (temporary, code-drawn: no control art has been supplied). They appear only on a
- * touch screen and only while a game is on the ice. Scenes read `touchState` like a gamepad.
+ * The controls on the glass, for phones and tablets: a stick that comes up wherever the thumb goes down, and three buttons
+ * round the other thumb (temporary, code-drawn: no control art has been supplied). They appear only on a touch screen and
+ * only while a game is on the ice. Scenes read `touchState` like a gamepad.
  */
-import { stickVector, TOUCH } from './touchModel';
+import { stickPlace, stickVector, TOUCH } from './touchModel';
 
 export const touchState = { x: 0, y: 0, shoot: false, pass: false, check: false };
 
 let root: HTMLElement | null = null;
-let onMenu: (() => void) | null = null;
-let listeners: (() => void)[] = [];
+let onPause: (() => void) | null = null;
+const listeners: (() => void)[] = [];
+/** Lets go of the stick, whoever is holding it. */
+let dropStick: () => void = () => undefined;
 /** A game is on the ice and wants the controls, if this turns out to be a touch screen. */
 let wanted = false;
 
@@ -23,14 +25,30 @@ export function onTouchChange(listener: () => void): void {
   listeners.push(listener);
 }
 
-function button(id: string, label: string, set: (down: boolean) => void): HTMLElement {
+/** A tap you can feel, on phones that have it. */
+export function buzz(ms: number): void {
+  if (isTouch()) navigator.vibrate?.(ms);
+}
+
+const div = (name: string, ...inside: HTMLElement[]): HTMLElement => {
   const el = document.createElement('div');
-  el.className = 'tc-button';
+  el.className = name;
+  el.append(...inside);
+  return el;
+};
+
+function button(id: string, label: string, set: (down: boolean) => void): HTMLElement {
+  const el = div('tc-button');
   el.id = id;
-  el.textContent = label;
+  const face = document.createElement('span');
+  face.textContent = label;
+  el.append(face);
   const press = (down: boolean) => (event: PointerEvent) => {
     event.preventDefault();
-    if (down) el.setPointerCapture(event.pointerId);
+    if (down) {
+      el.setPointerCapture(event.pointerId);
+      buzz(8);
+    }
     el.classList.toggle('down', down);
     set(down);
   };
@@ -40,60 +58,74 @@ function button(id: string, label: string, set: (down: boolean) => void): HTMLEl
   return el;
 }
 
+/** The whole of one side of the screen is the stick: it is centred where the thumb lands. */
 function stick(): HTMLElement {
-  const el = document.createElement('div');
-  el.className = 'tc-stick';
-  const knob = document.createElement('div');
-  knob.className = 'tc-knob';
-  el.appendChild(knob);
+  const knob = div('tc-knob');
+  const ring = div('tc-stick', knob);
+  const zone = div('tc-zone', ring);
   let active = -1;
+  let centre = { x: 0, y: 0 };
   const move = (event: PointerEvent): void => {
     if (event.pointerId !== active) return;
     event.preventDefault();
-    const box = el.getBoundingClientRect();
-    const dx = event.clientX - (box.left + box.width / 2);
-    const dy = event.clientY - (box.top + box.height / 2);
-    const v = stickVector(dx, dy);
-    touchState.x = v.x;
-    touchState.y = v.y;
+    let [dx, dy] = [event.clientX - centre.x, event.clientY - centre.y];
     const len = Math.hypot(dx, dy) || 1;
-    const reach = Math.min(len, TOUCH.stickRadius);
-    knob.style.transform = `translate(${Math.round((dx / len) * reach)}px, ${Math.round((dy / len) * reach)}px)`;
+    // A thumb that wanders takes the stick with it, so turning back is always a short way.
+    if (len > TOUCH.stickRadius * TOUCH.lead) {
+      const over = (len - TOUCH.stickRadius * TOUCH.lead) / len;
+      centre = { x: centre.x + dx * over, y: centre.y + dy * over };
+      [dx, dy] = [event.clientX - centre.x, event.clientY - centre.y];
+      place();
+    }
+    Object.assign(touchState, stickVector(dx, dy));
+    const reach = Math.min(1, TOUCH.stickRadius / (Math.hypot(dx, dy) || 1));
+    knob.style.transform = `translate(${Math.round(dx * reach)}px, ${Math.round(dy * reach)}px)`;
   };
-  const release = (event: PointerEvent): void => {
-    if (event.pointerId !== active) return;
+  const place = (): void => {
+    const box = zone.getBoundingClientRect();
+    ring.style.left = `${centre.x - box.left}px`;
+    ring.style.top = `${centre.y - box.top}px`;
+  };
+  const rest = (): void => {
     active = -1;
     touchState.x = 0;
     touchState.y = 0;
+    zone.classList.remove('held');
     knob.style.transform = '';
+    ring.style.left = '';
+    ring.style.top = '';
   };
-  el.addEventListener('pointerdown', (event) => {
+  dropStick = rest;
+  const release = (event: PointerEvent): void => {
+    if (event.pointerId === active) rest();
+  };
+  zone.addEventListener('pointerdown', (event) => {
+    if (active !== -1) return;
+    event.preventDefault();
     active = event.pointerId;
-    el.setPointerCapture(event.pointerId);
+    zone.setPointerCapture(event.pointerId);
+    zone.classList.add('held');
+    centre = stickPlace({ x: event.clientX, y: event.clientY }, zone.getBoundingClientRect());
+    place();
     move(event);
   });
-  el.addEventListener('pointermove', move);
-  el.addEventListener('pointerup', release);
-  el.addEventListener('pointercancel', release);
-  return el;
+  zone.addEventListener('pointermove', move);
+  zone.addEventListener('pointerup', release);
+  zone.addEventListener('pointercancel', release);
+  return zone;
 }
 
 function build(): HTMLElement {
   const el = document.createElement('div');
   el.id = 'touch-controls';
   el.hidden = true;
-  const left = document.createElement('div');
-  left.className = 'tc-left';
-  left.appendChild(stick());
-  const right = document.createElement('div');
-  right.className = 'tc-right';
-  right.appendChild(button('tc-pass', 'Pass', (down) => (touchState.pass = down)));
-  right.appendChild(button('tc-check', 'Check', (down) => (touchState.check = down)));
-  right.appendChild(button('tc-shoot', 'Shoot', (down) => (touchState.shoot = down)));
-  const menu = button('tc-menu', 'Menu', (down) => {
-    if (down) onMenu?.();
-  });
-  el.append(left, right, menu);
+  const buttons = div('tc-buttons', button('tc-pass', 'Pass', (down) => (touchState.pass = down)), button('tc-check', 'Check', (down) => (touchState.check = down)), button('tc-shoot', 'Shoot', (down) => (touchState.shoot = down)));
+  const pause = document.createElement('button');
+  pause.id = 'tc-pause';
+  pause.type = 'button';
+  pause.setAttribute('aria-label', 'Pause');
+  pause.addEventListener('click', () => onPause?.());
+  el.append(stick(), buttons, pause);
   // No scrolling, zooming or long-press menus while playing.
   el.addEventListener('contextmenu', (event) => event.preventDefault());
   document.body.appendChild(el);
@@ -113,12 +145,19 @@ export function installTouchControls(): void {
   window.addEventListener('touchstart', mark, { passive: true });
 }
 
-/** Show the controls for a game on the ice (and say what Menu does), or put them away. */
-export function showTouchControls(show: boolean, menu: (() => void) | null = null): void {
+/** Show the controls for a game on the ice (and say what the pause button does), or put them away. */
+export function showTouchControls(show: boolean, pause: (() => void) | null = null): void {
   if (!root) return;
-  onMenu = menu;
+  onPause = pause;
   wanted = show;
   apply();
+}
+
+/** Let go of everything: a game that stops with a thumb down must not start again with it down. */
+export function releaseTouch(): void {
+  dropStick();
+  Object.assign(touchState, { x: 0, y: 0, shoot: false, pass: false, check: false });
+  root?.querySelectorAll('.down').forEach((el) => el.classList.remove('down'));
 }
 
 /** The controls are on screen only on a touch screen, and only while a game wants them. */
@@ -127,11 +166,6 @@ function apply(): void {
   const show = wanted && isTouch();
   root.hidden = !show;
   document.body.classList.toggle('touch-playing', show);
-  touchState.x = 0;
-  touchState.y = 0;
-  touchState.shoot = false;
-  touchState.pass = false;
-  touchState.check = false;
-  root.querySelectorAll('.down').forEach((el) => el.classList.remove('down'));
+  releaseTouch();
   for (const l of listeners) l();
 }

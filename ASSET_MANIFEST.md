@@ -37,7 +37,9 @@ Three pieces of approved art exist today; everything else is either a code-drawn
 | `art/source/title-locker-room.png` | Supplied title key art, 1536x1024 | Supplied by creative director |
 | `art/source/splash-sunset-rink.png` | Supplied sunset rink splash, 1536x1024 | Supplied by creative director |
 | `art/source/crest-logo.png` | Supplied crest logo, transparent | Supplied by creative director |
-| `public/assets/title-locker-room.png` | Copy of the title art served to the game | In use on the title screen |
+| `public/assets/title-locker-room.png` | Copy of the title art served to the game | In use on the title screen, on wide screens |
+| `public/assets/title-locker-room.webp` | The same picture at the same size, compressed to 0.37 MB (WebP, quality 88) | In use on the title screen, on phones and small windows |
+| `public/assets/ui/16_11/` | Batch 16.11 interface kit | Not in use since v0.28.0 (Decision 114); kept |
 | `public/favicon.png` | 64x64 reduction of the crest | Derived from supplied art |
 | `site/assets/*` | Web-sized copies and crops of the supplied art, plus real prototype screenshots | Derived; for the website |
 | `site/fonts/*` | Tiny5 and Jersey 15 web fonts (SIL Open Font License), carried over from the Ryan's Road site | Third-party, open license |
@@ -144,7 +146,7 @@ All of it is made in code or by our own scripts and is **temporary, for approval
 
 | File (`public/assets/`) | What | Source |
 | --- | --- | --- |
-| `rink3d/skater.json`, `goalie.json`, `referee.json` and `_lo` copies | Sculpted figures and plain copies for phones | `scripts/art/sculpt/people.py`. The head is the MakeHuman base mesh with two of its targets, **CC0** |
+| `rink3d/skater.json`, `goalie.json`, `referee.json` and `_lo` copies | Sculpted figures and plain copies for phones | `scripts/art/sculpt/people.py`. Six heads (three for the goalie, one for the referee), mixed from the MakeHuman base mesh and seven of its targets, **CC0** |
 | `rink3d/fan_sit.json`, `fan_lean.json`, `fan_stand.json`, `machine.json` | Crowd and ice machine | `scripts/art/sculpt/things.py` |
 | `rink3d/centre_logo.webp` | The official logo at centre ice, shown in perspective | Copy of `site/assets/logo.webp`, unchanged |
 | `fonts/barlow-condensed-*.woff2`, `lobster-*.woff2` | Lettering for the television graphics, sweaters and one ad | Google Fonts, **SIL Open Font License**; licence texts beside them |

@@ -2,6 +2,37 @@
   "_howto": "Newest first. Add an entry at the top each time you push an update; the website reads this file. tag: new | improved | fixed.",
   "notes": [
     {
+      "version": "0.28.0",
+      "date": "2026-12-24",
+      "title": "In your hand",
+      "items": [
+        {
+          "tag": "new",
+          "text": "Made for phones: every menu, the season, the draft and Create a Player are rebuilt for your thumb, upright or sideways."
+        },
+        {
+          "tag": "new",
+          "text": "Held upright, the ice fills the whole screen, and the stick comes up wherever your thumb lands."
+        },
+        {
+          "tag": "new",
+          "text": "Pause, at last. A phone call pauses the game too."
+        },
+        {
+          "tag": "improved",
+          "text": "New players: six faces, beards, hockey hair, beer bellies, better sweaters, gloves and goalie pads."
+        },
+        {
+          "tag": "improved",
+          "text": "The rink is a proper town rink now: two sets of bleachers, a snack bar, and maybe ten people watching. Make the playoffs and it is packed."
+        },
+        {
+          "tag": "improved",
+          "text": "Phones get the full picture, with shadows and reflections, and the game loads much less."
+        }
+      ]
+    },
+    {
       "version": "0.27.0",
       "date": "2026-12-24",
       "title": "Flowing skating and hockey stops",

@@ -8,7 +8,7 @@ import type { LockerActor, LockerMode, LockerRoomLayout, LockerTeam } from '../m
 import { GAME_HEIGHT, GAME_WIDTH, SCENES, UI } from './config';
 import { addText, fontText } from './pixelFont';
 import { tuningPanel } from './session';
-import { setTitleArtVisible } from './stage';
+import { loadArena } from './arenaArt';
 
 interface Performer {
   actor: LockerActor;
@@ -41,8 +41,11 @@ export class LockerRoomTestScene extends Phaser.Scene {
     super(SCENES.lockerRoom);
   }
 
+  preload(): void {
+    loadArena(this);
+  }
+
   create(): void {
-    setTitleArtVisible(false);
     tuningPanel().hide();
     this.registryData = this.cache.json.get(REGISTRY_KEY) as ArenaRegistry;
     this.cameras.main.setBackgroundColor(UI.navy);

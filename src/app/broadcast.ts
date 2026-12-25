@@ -1,7 +1,7 @@
 /**
  * The television graphics over the 2.5D rink: scorebug, name straps, goal and penalty cards, intermission and final
- * panels. Page elements, sharp at any size, laid over the picture; sizes are in shares of the picture's height, so they
- * hold on a phone and on a big screen. The overhead (Classic) rink keeps the pixel-font screens. Temporary design,
+ * panels. Page elements, sharp at any size, laid over the picture; sizes are in shares of the picture, bigger on a
+ * phone (broadcast.css). The overhead (Classic) rink keeps the pixel-font screens. Temporary design,
  * for the creative director's approval (Decision 111).
  */
 import type { BugState } from './hud';
@@ -52,7 +52,8 @@ export class Broadcast {
   private readonly keys = new Map<string, string>();
   private readonly pictures = new Map<number, string>();
 
-  constructor(colours: readonly [number, number], private readonly picture: (index: number) => string) {
+  /** `tap`: somebody pressed a card or a panel to get past it. */
+  constructor(colours: readonly [number, number], private readonly picture: (index: number) => string, tap: () => void) {
     document.getElementById('tv')?.remove();
     this.root = document.createElement('div');
     this.root.id = 'tv';
@@ -63,6 +64,7 @@ export class Broadcast {
     document.getElementById('rink3d')?.after(this.root);
     const names = ['bug', 'plate', 'note', 'banner', 'hint', 'you', 'tag', 'mate', 'card', 'panel'] as const;
     this.parts = Object.fromEntries(names.map((n) => [n, el(this.root, `tv-${n}`)])) as Broadcast['parts'];
+    for (const n of ['card', 'panel'] as const) this.parts[n].addEventListener('click', tap);
   }
 
   /** Rebuild one piece only when what it says has changed. */
@@ -122,7 +124,7 @@ export class Broadcast {
     }
     for (const n of ['note', 'banner', 'hint'] as const) this.piece(n, s[n], (box, t: string) => el(box, 'words', t));
     const spot = (box: HTMLElement, at: TvSpot, more = ''): void => {
-      box.style.transform = `translate(${(at.x * 100).toFixed(2)}cqw, ${(at.y * 100).toFixed(2)}cqh) translate(-50%, 0) ${more}`;
+      box.style.transform = `translate(${(at.x * 100).toFixed(2)}cqw, calc(var(--rink-h, 100vh) * ${at.y.toFixed(4)})) translate(-50%, 0) ${more}`;
     };
     this.parts.you.classList.toggle('on', s.you !== null);
     if (s.you) spot(this.parts.you, s.you, s.you.lost === null ? '' : `rotate(${s.you.lost.toFixed(3)}rad)`);
@@ -139,6 +141,7 @@ export class Broadcast {
       el(words, 'detail', c.detail);
       el(words, 'foot', c.foot);
     });
+    document.body.classList.toggle('reading', s.panel !== null);
     this.piece('panel', s.panel, (box, q) => {
       el(box, 'title', q.title);
       const top = el(box, 'result');
@@ -177,6 +180,7 @@ export class Broadcast {
   }
 
   dispose(): void {
+    document.body.classList.remove('reading');
     this.root.remove();
   }
 }

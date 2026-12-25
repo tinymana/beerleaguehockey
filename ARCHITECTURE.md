@@ -269,10 +269,8 @@ The biggest risk is arcade feel, which no document can settle, so it is tackled 
 - **Saves:** schema version bumped with every shape change, with a migration and a test fixture from the previous version.
 - **Approval:** I bring you a short proposal before locking any major mechanic; design changes are recorded in this document.
 
-## Rendering profiles and the created-player store (v0.4.0)
+## The created-player store (v0.4.0)
 
-- **Profiles** (`src/app/stage.ts`): `ice` 480x320 and `offIce` 960x540. A scene calls `setProfile` when it starts and restores `ice` when it shuts down; the game is resized, never recreated, and `src/match` knows nothing about it. `profileFit` is a pure function with tests.
-- **Interface kit:** the batch 16.11 atlas is copied unchanged by `scripts/art/ingest_ui.py`; frames and nine-slice insets come from its manifest.
 - **Created players** (`src/dynasty/createdPlayer.ts`, pure): a draft (choices only) and confirmed players (DNA rolled once). Versioned; a damaged confirmed player makes the read fail rather than vanish. `src/app/createdPlayerStore.ts` keeps it in local storage and sets a damaged save aside.
 - **Wider influence registry:** `src/dynasty/data/influencesExtended.ts` is one packed string, parsed on first use.
 
@@ -284,7 +282,13 @@ The biggest risk is arcade feel, which no document can settle, so it is tackled 
 - **Ice** is painted once, scratched as the period goes on, and reflects by drawing the scene again from under the sheet at a lower size.
 - **The picture** is drawn in high range with four samples, then exposed, bloomed, graded and grained in `post.ts`.
 - **Words** are a page layer (`#tv`, `src/app/broadcast.ts`) fed one plain `TvState` a frame. Phaser's camera is hidden in this view but its scene still runs the game, input and sound.
-- **Slow machines.** `Sharpness` (`src/app/rinkCanvas.ts`) softens the picture after a slow spell, then rebuilds the view with `light` on: plain copies of the figures, no reflection, shadows or bloom. Phones start there.
+- **How much a machine gets** is `detail`: `full`, `phone` (the same things at phone sizes) or `plain` (plain figures, no reflection, cast shadows or bloom). `Sharpness` (`src/app/rinkCanvas.ts`) softens the picture after a slow spell, then rebuilds the view as `plain` and remembers it. The Picture option overrides that.
+- **Two copies of every man.** The fine one is drawn from about 190 pixels tall, the plain one below that; the plain one always throws the shadow and is what the ice reflects. Heads, beards, hair and helmets are groups in the same file, so each man is a body and a head.
+- **Upright phones.** The canvas covers the screen; the camera is framed for the part above the thumbs (`share`) and an off-centre view carries the same picture on down. `toScreen` answers in shares of the part above.
+
+## Off-ice screens (v0.28.0)
+
+Each is a Phaser scene that owns a `Screen` (`src/app/ui/kit.ts`): plain page elements over the hidden game canvas. A scene keeps its state, and `draw` rebuilds the page from it, keeping scroll and highlight by `data-id`. What the screens say comes from pure modules (`seasonView.ts`, `gameRules.ts`, `src/dynasty`), which is what the tests cover. `nav.ts` is the pure part of moving about with keys or a pad. `ui.css` is written for an upright phone, with wider layouts as additions. The pause sheet (`ui/pause.ts`) is the same `Screen` over a stopped game.
 
 ## Skating (v0.27.0)
 

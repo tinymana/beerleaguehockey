@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { startingArchetypesFor, STARTING_ARCHETYPES } from '../src/dynasty/archetypes';
 import { CREATED_PLAYER_CONFIG, CREATED_PLAYER_STORE_VERSION, MAX_CREATED_PLAYERS, choosePickUpPlayer, cleanName, confirmDraft, deletePlayer, draftProblems, emptyDraft, emptyStore, parseStore, reconcileDraft, serializeStore } from '../src/dynasty/createdPlayer';
 import type { CreatedPlayerStore, PlayerDraft } from '../src/dynasty/createdPlayer';
-import { PROFILES, profileFit } from '../src/app/stage';
 import { APPEARANCE_VERSION, EQUIPMENT_SLOTS, NATIONALITIES, appearanceProblems, composeAppearance, defaultAppearance, equipmentOptions, nationalityByCode, optionsFor, repairAppearance, skinToneColors } from '../src/dynasty/appearance';
 import { PROFILE_LIMITS, defaultProfile, repairProfile, setPlayerAppearance, setPlayerNumber } from '../src/dynasty/createdPlayer';
 import { RANDOM_FIELDS, randomizeAppearance } from '../src/dynasty/appearance';
@@ -137,24 +136,6 @@ describe('stored players (Decision 63)', () => {
     const old = JSON.parse(serializeStore(three())) as Record<string, unknown>;
     delete old.pickUpId;
     expect(parseStore(JSON.stringify(old)).pickUpId).toBeNull();
-  });
-});
-
-describe('rendering profiles (Decision 38)', () => {
-  it('keeps the ice at 480x320 and puts off-ice screens at 960x540', () => {
-    expect(PROFILES.ice).toEqual({ width: 480, height: 320 });
-    expect(PROFILES.offIce).toEqual({ width: 960, height: 540 });
-  });
-
-  it('scales by whole numbers where the window allows and shrinks to fit only below the design size', () => {
-    expect(profileFit('offIce', 1920, 1080)).toEqual({ zoom: 2, shrink: 1 });
-    expect(profileFit('offIce', 2560, 1440)).toEqual({ zoom: 2, shrink: 1 });
-    expect(profileFit('offIce', 3840, 2160)).toEqual({ zoom: 4, shrink: 1 });
-    expect(profileFit('offIce', 1366, 768)).toEqual({ zoom: 1, shrink: 1 });
-    expect(profileFit('offIce', 800, 600).zoom).toBe(1);
-    expect(profileFit('offIce', 800, 600).shrink).toBeCloseTo(800 / 960, 9);
-    expect(profileFit('ice', 1920, 1080)).toEqual({ zoom: 3, shrink: 1 });
-    expect(profileFit('ice', 400, 300).shrink).toBeCloseTo(400 / 480, 9);
   });
 });
 
