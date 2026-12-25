@@ -11,7 +11,8 @@ import { loadSeason, saveSeason } from './seasonStore';
 import { recordResult, teamColour } from '../dynasty/season';
 import type { SeasonGame, SeasonState } from '../dynasty/season';
 import { isTouch, showTouchControls, touchState } from './touchControls';
-import { setTitleArtVisible } from './stage';
+import { pictureShare, setTitleArtVisible } from './stage';
+import { turnoutFor } from './turnout';
 import { directionIndex8, lerp } from '../core/math';
 import { Rng } from '../core/rng';
 import { quantize8, stickMove } from '../match/sim/input';
@@ -41,6 +42,7 @@ import { REGISTRY_KEY } from '../match/view/arena/registry';
 import type { ArenaRegistry } from '../match/view/arena/registry';
 import { TEX } from '../match/view/textures';
 import { Rink3D } from '../match/view3d/Rink3D';
+import type { Detail } from '../match/view3d/Rink3D';
 import { PICKUP_COLOURS } from '../match/view3d/kits';
 import { SKILL_LEVELS, LEVELS, SKILL, atLevel, skillFromRatings, turnout } from '../match/sim/skill';
 import { Hud } from './hud';
@@ -80,7 +82,7 @@ export class SkatingScene extends Phaser.Scene {
   private arena: ArenaRenderer | null = null;
   /** The 2.5D rink (Decision 108), or null: Classic is chosen, or this browser has no 3D. */
   private rink3d: Rink3D | null = null;
-  private openRink: (light: boolean) => Rink3D | null = () => null;
+  private openRink: (detail: Detail) => Rink3D | null = () => null;
   /** The rink without reflections, cast shadows or glow: phones, and computers the full one is too much for. */
   private plain = false;
   private sharp = new Sharpness();
@@ -233,8 +235,10 @@ export class SkatingScene extends Phaser.Scene {
     this.colours = this.season ? [teamColour(this.season.sides.teams[0].id), teamColour(this.season.sides.teams[1].id)] : [PICKUP_COLOURS[0], PICKUP_COLOURS[1]];
     const files = gameRules.current.view3d ? rinkModels() : null;
     const canvas = files ? rinkCanvas() : null;
-    this.sharp = new Sharpness();
-    this.openRink = (light) => canvas && files
+    this.sharp = new Sharpness(isTouch() ? 0.6 : 0.45);
+    const people = turnoutFor(this.season?.game.stage ?? null, seed);
+    sound.setHouse(people);
+    this.openRink = (detail) => canvas && files
       ? Rink3D.create(canvas, {
           sim: this.sim,
           models: files,
@@ -243,12 +247,13 @@ export class SkatingScene extends Phaser.Scene {
           players: this.roster.map((p, i) => ({ number: p.number, name: p.last, hand: (mine && p.createdId === mine.id ? mine.profile.shoots === 'L' : (p.number + i) % 5 < 3) ? 1 : -1 })),
           crest: crestImage(),
           oddGear: this.season ? LEVELS.silver.oddGear : LEVELS[level].oddGear,
-          light,
+          detail,
+          people,
           near: isTouch(),
         })
       : null;
-    this.plain = isTouch() || plainRink();
-    this.rink3d = this.openRink(this.plain);
+    this.plain = plainRink();
+    this.rink3d = this.openRink(this.plain ? 'plain' : isTouch() ? 'phone' : 'full');
     this.arena = this.rink3d ? null : new ArenaRenderer(this, this.cache.json.get(REGISTRY_KEY) as ArenaRegistry, arenaConfig(arenaChoice.id), rink, this.tilt);
     this.worldHeight = this.arena?.worldHeight ?? GAME_HEIGHT;
     showRink(this.rink3d !== null);
@@ -484,7 +489,7 @@ export class SkatingScene extends Phaser.Scene {
     if (this.rink3d && this.sharp.struggling && !this.plain) {
       this.plain = true;
       this.rink3d.dispose();
-      this.rink3d = this.openRink(true);
+      this.rink3d = this.openRink('plain');
       this.sharp.eased();
     }
     const me = this.sim.skater;
@@ -710,7 +715,7 @@ export class SkatingScene extends Phaser.Scene {
     // Arms up and the camera in close until they turn for the faceoff. The goal that wins it in overtime has no faceoff.
     const scored = goal && m && (m.stopped < MATCH.celebrate + 0.2 || m.period > MATCH.periods) ? goal : undefined;
     const won = m && m.phase === 'final' && m.winner !== null ? m.winner : -1;
-    view.resize(...this.sharp.size());
+    view.resize(...this.sharp.size(), pictureShare());
     view.frame({ alpha, dt, prev: this.prevSkaters, prevPuck: { x: this.prev.px, y: this.prev.py }, poses: this.goaliePoses, mate: mate ? mate.index : -1, lead: tuning.cameraLookahead, celebrating: scored ? scored.team : won, focus: scored ? scored.scorer : -1 });
     // The gold arrow over his head: at the edge of the picture, pointing the way, when he is out of it.
     const head = view.toScreen(skater.x, skater.y, 33);

@@ -8,7 +8,7 @@ export const TOUCH = {
   stickRadius: 44,
   deadZone: 0.28,
   /** Portrait: the share of the screen height kept for the controls under the game. */
-  portraitControls: 0.44,
+  portraitControls: 0.4,
   /** Portrait controls are never shorter than this, in CSS px. */
   portraitMin: 210,
 };

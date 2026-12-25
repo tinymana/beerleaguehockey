@@ -29,6 +29,8 @@ const SCALE = 1.1;
 
 export interface Player3D { number: number; hand: 1 | -1; name: string }
 
+export type Detail = 'full' | 'phone' | 'plain';
+
 export interface Setup3D {
   sim: SkatingSim;
   models: Models;
@@ -40,8 +42,13 @@ export interface Setup3D {
   crest: CanvasImageSource | null;
   /** Chance that each piece of a skater's gear is not his team's: high in bronze, none in gold. */
   oddGear: number;
-  /** A phone or a slow computer: plainer figures, fewer people in the stands, no reflections or cast shadows. */
-  light: boolean;
+  /**
+   * How much of the picture this machine gets. `full` is everything. `phone` has the same people, shadows and shine at
+   * phone sizes. `plain` is the fallback for anything too slow: simpler figures, no reflections, no cast shadows.
+   */
+  detail: Detail;
+  /** How many have come to watch (arena3d's TURNOUT and up is a playoff crowd). */
+  people: number;
   /** A small screen: the camera comes in a little. */
   near?: boolean;
 }
@@ -92,7 +99,8 @@ interface Actor {
   tip: { x: number; z: number };
 }
 
-const SKINS = [0xd3a07c, 0xc48d68, 0xdbb092, 0x8f5f42, 0xcc9a78, 0x64412f];
+/** Skin that goes with each of the sculpted heads. */
+const SKINS: readonly (readonly number[])[] = [[0xd3a07c, 0xdbb092], [0xd0987a, 0xc98f72], [0x64412f, 0x7a5038], [0xcf9f78, 0xc48d68], [0xdca98c, 0xd3a07c], [0x9a6a4a, 0x8f5f42]];
 const HAIR = [0x241811, 0x4a2f1a, 0x120f0d, 0x7a5a34, 0x6f6b66, 0x5a2c1a];
 
 let shared: THREE.WebGLRenderer | null = null;
@@ -148,7 +156,8 @@ export class Rink3D {
   private wasBreak = false;
   /** The machine is back in its garage. */
   private done = false;
-  private readonly size = { w: 0, h: 0 };
+  private readonly size = { w: 0, h: 0, share: 1 };
+  private readonly light: boolean;
   private readonly sim: SkatingSim;
 
   static create(canvas: HTMLCanvasElement, setup: Setup3D): Rink3D | null {
@@ -157,7 +166,9 @@ export class Rink3D {
   }
 
   private constructor(private readonly gl: THREE.WebGLRenderer, private readonly setup: Setup3D) {
-    const { sim, light, models } = setup;
+    const { sim, detail, models } = setup;
+    const light = detail === 'plain';
+    this.light = light;
     this.sim = sim;
     this.scene.background = new THREE.Color(0x05070a);
     this.scene.fog = new THREE.Fog(0x0b0f15, 620, 1500);
@@ -165,15 +176,16 @@ export class Rink3D {
     this.scene.environment = this.around.texture;
     this.scene.environmentIntensity = 0.46;
     this.key.castShadow = !light;
-    this.key.shadow.mapSize.set(2048, 2048);
+    const shadow = detail === 'full' ? 2048 : 1024;
+    this.key.shadow.mapSize.set(shadow, shadow);
     Object.assign(this.key.shadow.camera, { left: -230, right: 230, top: 230, bottom: -230, near: 100, far: 900 });
     this.key.shadow.bias = -0.0006;
     this.key.shadow.normalBias = 0.35;
-    this.key.shadow.radius = 5;
+    this.key.shadow.radius = detail === 'full' ? 5 : 3;
     this.scene.add(this.key, this.key.target, this.fill, this.fill.target);
 
-    this.arena = new Arena3D(sim.rink, models, setup.colours, { light });
-    this.ice = new Ice(sim.rink, setup.crest, gl, light);
+    this.arena = new Arena3D(sim.rink, models, setup.colours, { light, people: setup.people });
+    this.ice = new Ice(sim.rink, setup.crest, gl, detail);
     this.effects = new Effects(3);
     this.lens = new Lens(gl, light);
     const half = (sim.rink.right - sim.rink.left) / 2;
@@ -181,13 +193,21 @@ export class Rink3D {
     this.scene.add(this.arena.root, this.ice.mesh, this.effects.root, this.machine.root);
 
     const kits = kitsFor(setup.colours[0], setup.colours[1]);
-    const person = (seed: number): Pick<FigureLook, 'skin' | 'hair' | 'beard' | 'face' | 'width'> => ({
-      skin: SKINS[(seed * 7 + 1) % SKINS.length] as number,
-      hair: HAIR[(seed * 5 + 2) % HAIR.length] as number,
-      beard: [0.12, 0.85, 0.35, 0, 0.6][seed % 5] as number,
+    const person = (seed: number): Pick<FigureLook, 'skin' | 'hair' | 'beard' | 'face' | 'width' | 'head' | 'flow' | 'tall' | 'belly'> => {
+      const head = (seed * 7 + 1) % SKINS.length;
+      return {
+      head,
+      skin: (SKINS[head] as readonly number[])[seed % 2] as number,
+      hair: head === 2 || head === 3 ? 0x120f0d : head === 1 ? 0x6f6b66 : (HAIR[(seed * 5 + 2) % HAIR.length] as number),
+      beard: [0.25, 0.9, 0.45, 0.1, 0.8][seed % 5] as number,
+      flow: seed % 3 === 1,
+      // Beer league: most of them have a bit of one, and a few have earned it.
+      belly: [0.15, 0.5, 0.05, 0.9, 0.3, 0.1, 0.65][(seed * 3) % 7] as number,
+      tall: 0.955 + ((seed * 53) % 100) / 1100,
       face: (['visor', 'cage', 'open', 'cage', 'visor', 'visor', 'open'] as const)[seed % 7] as FigureLook['face'],
       width: 0.96 + ((seed * 37) % 100) / 700,
-    });
+      };
+    };
     const files = { skater: { fine: models.skater, plain: models.skater_lo }, goalie: { fine: models.goalie, plain: models.goalie_lo }, referee: { fine: models.referee, plain: models.referee_lo } };
     const build = (look: FigureLook): Figure => {
       const f = new Figure(files[look.kind], look, { light });
@@ -260,16 +280,21 @@ export class Rink3D {
     });
   }
 
-  /** Match the drawing buffer to the size it is shown at. */
-  resize(width: number, height: number): void {
-    if (this.size.w === width && this.size.h === height) return;
-    Object.assign(this.size, { w: width, h: height });
+  /**
+   * Match the drawing buffer to the size it is shown at. On a phone held upright the play is framed in the top `share`
+   * of the picture and the ice simply runs on down behind the thumbs.
+   */
+  resize(width: number, height: number, share = 1): void {
+    if (this.size.w === width && this.size.h === height && this.size.share === share) return;
+    Object.assign(this.size, { w: width, h: height, share });
     this.gl.setPixelRatio(1);
     this.gl.setSize(width, height, false);
     this.lens.resize(width, height);
     this.ice.resize(width, height);
-    this.camera.aspect = width / height;
-    this.effects.setSize(Math.max(2, height / 210));
+    this.camera.aspect = width / (height * share);
+    if (share < 1) this.camera.setViewOffset(width, height * share, 0, 0, width, height);
+    else this.camera.clearViewOffset();
+    this.effects.setSize(Math.max(2, (height * share) / 210));
   }
 
   /** Something happened in the simulation: snow, noise in the stands, the lamp. */
@@ -577,6 +602,7 @@ export class Rink3D {
     if (star && !star.out) Object.assign(aim, { x: star.x, y: star.y + 6 });
     this.view = followCamera(this.view, aim, f.dt, stopped && !star ? CAMERA3D.stroll : CAMERA3D.follow);
     this.arena.showNearRail(this.close < 0.12);
+    this.arena.seenFrom(this.camera.position.y);
     const near = this.close * this.close * (3 - 2 * this.close);
     this.kick = Math.max(0, this.kick - f.dt * 12);
     const shake = Math.sin(this.time * 61) * this.kick;
@@ -599,8 +625,8 @@ export class Rink3D {
 
   private draw(): void {
     const people = [...this.actors.map((a) => a.figure), ...this.goalies.map((g) => g.figure), this.referee];
-    this.gl.shadowMap.needsUpdate = !this.setup.light;
-    if (!this.setup.light) {
+    this.gl.shadowMap.needsUpdate = !this.light;
+    if (!this.light) {
       // First from under the ice, with the marks and the soft shadows put away.
       const away = [this.you, this.mate, this.blobs, this.puckDot, this.trail, this.effects.root, this.arena.house];
       const seen = away.map((o) => o.visible);
@@ -612,7 +638,7 @@ export class Rink3D {
       // Then leave out the fine copy of anyone who is not in the picture.
       for (const p of people) {
         const at = this.toScreen(p.root.position.x + this.sim.rink.centerX, p.root.position.z + this.sim.rink.centerY, 12);
-        p.show(at.x > -0.12 && at.x < 1.12 && at.y > -0.16 && at.y < 1.18);
+        p.show(at.x > -0.12 && at.x < 1.12 && at.y > -0.16 && at.y < 1.18 / this.size.share);
       }
     }
     this.lens.draw(this.scene, this.camera, this.time);
@@ -678,7 +704,7 @@ export class Rink3D {
   /** Where a spot on the ice (rink coordinates, and height) is in the picture, as shares of its width and height. */
   toScreen(x: number, y: number, height = 0): { x: number; y: number } {
     const v = new THREE.Vector3(x - this.sim.rink.centerX, height, y - this.sim.rink.centerY).project(this.camera);
-    return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 };
+    return { x: (v.x + 1) / 2, y: (1 - v.y) / 2 / this.size.share };
   }
 
   dispose(): void {

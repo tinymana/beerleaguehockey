@@ -97,29 +97,31 @@ def visor():
 def glove(side):
     """The hand holds the shaft: y runs up the shaft to the butt, z on from the forearm, x out from the back of the hand."""
     fingers = [torus_arc((0, y, 0.02), I, 0.50, 0.285, np.radians(-125), np.radians(80), 0.86) for y in (0.70, 0.235, -0.235, -0.70)]
-    f = union(*fingers, k=0.07)
+    f = union(*fingers, k=0.035)
     # Segments: every roll is split at the knuckles.
     for a in (62, 8, -48):
         r = np.radians(a)
         n = v(np.cos(r), 0, -np.sin(r))
         c = v(np.sin(r), 0, np.cos(r)) * 0.82
         f = cut(f, box(c, (0.035, 1.1, 0.13), 0.02, np.stack([n, v(0, 1, 0), np.cross(n, v(0, 1, 0))])), k=0.06)
-    plates = [box((0.66 - 0.05 * i, 0, z), (0.30, 0.94, d), 0.17, rot('y', 0.12)) for i, (z, d) in enumerate(((-0.10, 0.24), (-0.62, 0.27), (-1.14, 0.25)))]
-    f = union(f, union(*plates, k=0.05), k=0.10)
+    # Four fat rolls across the back of the hand, with a real gap between them.
+    plates = [box((0.70 - 0.05 * i, 0, z), (0.31, 0.96, 0.178), 0.165, rot('y', 0.12)) for i, z in enumerate((0.06, -0.34, -0.74, -1.14))]
+    f = union(f, union(*plates, k=0.02), k=0.05)
     f = union(f, box((0.18, 0, -0.72), (0.42, 0.84, 0.66), 0.3), k=0.15)
     f = union(f, tube([(-0.12, 0.62, -0.92), (-0.50, 0.80, -0.45), (-0.60, 0.72, 0.16)], [0.34, 0.31, 0.27]), k=0.10)
     f = cut(f, box((-0.62, 0.8, -0.22), (0.5, 0.5, 0.03), 0.02), k=0.05)
-    # The cuff flares over the wrist: three pads round the back of it, open underneath.
-    cuff = lambda p: cone((0.16, 0, -1.30), (0.10, 0, -2.45), 0.86, 1.14)(p * v(1, 0.93, 1))
-    c = cut(cuff, cone((0.12, 0, -1.2), (0.06, 0, -3.0), 0.60, 0.92))
-    c = both(c, union(plane((0, 0, -2.42), (0, 0, -1)), plane((9, 9, 9), (1, 0, 0))))
-    c = cut(both(c, plane((0, 0, -2.42), (0, 0, -1))), box((0, 0, -2.0), (0.09, 2, 0.6), 0.04, rot('z', 0.6)), k=0.06)
+    # The cuff: short, as they are worn now, so the sleeve meets it however the wrist is bent.
+    cuff = lambda p: cone((0.16, 0, -1.25), (0.10, 0, -2.05), 0.86, 0.98)(p * v(1, 0.93, 1))
+    c = cut(cuff, cone((0.12, 0, -1.2), (0.06, 0, -3.0), 0.62, 0.86))
+    c = cut(both(c, plane((0, 0, -2.0), (0, 0, -1))), box((0, 0, -2.0), (0.09, 2, 0.6), 0.04, rot('z', 0.6)), k=0.06)
     c = cut(c, box((0, 0, -2.0), (0.09, 2, 0.6), 0.04, rot('z', -0.6)), k=0.06)
-    f = union(f, c, k=0.08)
+    f = union(f, c, k=0.05)
+    # The rolled edge the cuff ends in.
+    f = union(f, torus_arc((0.08, 0, -1.96), rot('x', np.pi / 2), 0.90, 0.13, -np.pi, np.pi), k=0.04)
     # Nothing where the shaft goes.
     f = cut(f, box((0, 0, 0), (0.16, 3, 0.22), 0.05))
-    V, F = mesh(f, (-1.35, -1.4, -2.7), (1.35, 1.4, 1.1), 0.055)
-    V, F = kit.tidy(V, F, 2, 2400)
+    V, F = mesh(f, (-1.35, -1.4, -2.7), (1.45, 1.4, 1.1), 0.045)
+    V, F = kit.tidy(V, F, 1, 3000)
     if side < 0:
         V, F = V * v(-1, 1, 1), F[:, ::-1]
     return [('glove', V, F, 'glove')]

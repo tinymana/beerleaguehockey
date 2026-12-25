@@ -163,8 +163,9 @@ export class Ice {
   /** 1 is fresh ice; it dulls as the period goes on. */
   readonly gloss = { value: 1 };
 
-  constructor(r: RinkGeometry, crest: CanvasImageSource | null, private readonly gl: THREE.WebGLRenderer, light: boolean) {
-    const tall = light ? 2048 : 4096;
+  constructor(r: RinkGeometry, crest: CanvasImageSource | null, private readonly gl: THREE.WebGLRenderer, private readonly detail: 'full' | 'phone' | 'plain') {
+    const light = detail === 'plain';
+    const tall = light ? 2048 : detail === 'phone' ? 3072 : 4096;
     const map = new THREE.CanvasTexture(paint(r, crest, tall));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = light ? 4 : 12;
@@ -190,6 +191,7 @@ export class Ice {
     for (let i = 0; i < p.count; i++) uv.set([(p.getX(i) + w) / (2 * w), 1 - (p.getZ(i) + h) / (2 * h)], i * 2);
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     const m = new THREE.MeshStandardMaterial({ map, roughness: 0.34, envMapIntensity: 1.15 });
+    const taps = detail === 'full' ? 3 : 1;
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, { uCuts: { value: cuts }, uMirror: { value: this.mirror?.texture ?? null }, uToMirror: { value: this.toMirror }, uGloss: this.gloss });
       shader.vertexShader = shader.vertexShader
@@ -219,8 +221,8 @@ export class Ice {
           // Smeared toward the camera: a cut-up surface stretches what it reflects.
           vec4 back = vec4( 0.0 );
           float weight = 0.0;
-          for ( int i = - 3; i <= 3; i ++ ) {
-            float f = float( i ) / 3.0;
+          for ( int i = - ${taps}; i <= ${taps}; i ++ ) {
+            float f = float( i ) / ${taps}.0;
             float k = 1.0 - 0.6 * abs( f );
             back += textureLod( uMirror, at + vec2( 0.0, f * 0.008 ), 1.6 + iceRough * 2.0 ) * k;
             weight += k;
@@ -240,7 +242,8 @@ export class Ice {
   }
 
   resize(width: number, height: number): void {
-    this.mirror?.setSize(Math.max(8, Math.round(width / 2)), Math.max(8, Math.round(height / 2)));
+    const part = this.detail === 'full' ? 2 : 3;
+    this.mirror?.setSize(Math.max(8, Math.round(width / part)), Math.max(8, Math.round(height / part)));
   }
 
   /** Take the picture from under the ice. The caller has already put away whatever should not be in it. */

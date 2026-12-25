@@ -1,10 +1,11 @@
-/** The people in the bleachers: three sculpted poses, drawn in bulk, everybody in a coat of their own. A goal gets them up. */
+/** Whoever has come to watch: three sculpted poses, drawn in bulk, everybody in a coat of their own. A goal gets them up. */
 import * as THREE from 'three';
 import type { Rng } from '../../core/rng';
 import { geometryOf } from './figure';
 import type { Models } from './model';
 
-export interface Seat { x: number; y: number; z: number; turn: number }
+/** Where somebody is. `up` is a place to stand, at the glass, not a seat. */
+export interface Seat { x: number; y: number; z: number; turn: number; up?: boolean }
 
 const COATS = [0x1d2530, 0x2b2f36, 0x3b2a22, 0x4a1d20, 0x22384a, 0x5a5247, 0x2d3d2c, 0x6a6f75, 0x14161b, 0x7a6a4c, 0x3a4552, 0x55302a];
 const HATS = [0x17191d, 0x5a1c20, 0x20345c, 0x6e6a60, 0x39424c, 0x2a231d, 0x8a8478];
@@ -21,6 +22,7 @@ export class Crowd {
   readonly root = new THREE.Group();
   private readonly uniforms = { uTime: { value: 0 }, uCheer: { value: 0 } };
   private standing: THREE.Object3D | null = null;
+  private readonly alwaysUp: boolean;
   private readonly junk: { dispose(): void }[] = [];
 
   constructor(files: Models, seats: readonly Seat[], colours: readonly [number, number], rng: Rng, dim: number) {
@@ -30,7 +32,14 @@ export class Crowd {
       { file: 'fan_stand', standing: 1, who: [] },
     ];
     const self = seats.map(() => ({ pose: rng.next() < 0.62 ? 0 : 1, keen: rng.next(), phase: rng.next(), size: rng.range(0.93, 1.07), turn: rng.range(-0.3, 0.3), coat: rng.next() < 0.22 ? (colours[rng.int(2)] as number) : (COATS[rng.int(COATS.length)] as number), hat: rng.next() < 0.3 ? (colours[rng.int(2)] as number) : (HATS[rng.int(HATS.length)] as number), skin: SKINS[rng.int(SKINS.length)] as number }));
+    this.alwaysUp = seats.some((s) => s.up);
     self.forEach((s, i) => {
+      if (seats[i]?.up) {
+        // Under zero: on his feet whatever happens.
+        s.keen = -1;
+        (groups[2] as { who: number[] }).who.push(i);
+        return;
+      }
       (groups[s.pose] as { who: number[] }).who.push(i);
       // Everyone who might get up has a standing self waiting.
       if (s.keen > 0.25) (groups[2] as { who: number[] }).who.push(i);
@@ -67,11 +76,11 @@ export class Crowd {
           /* glsl */ `#include <begin_vertex>
           vTint = aTint; vCoat = iCoat; vHat = iHat; vSkin = iSkin; vMat = int( aMat + 0.5 ); vPut = aUv;
           // Up on their feet when it is loud enough for them; otherwise shifting in their seats.
-          float upNow = iSelf.x > 0.25 ? smoothstep( 1.12 - iSelf.x, 1.22 - iSelf.x, uCheer ) : 0.0;
+          float upNow = iSelf.x < 0.0 ? 1.0 : iSelf.x > 0.25 ? smoothstep( 1.12 - iSelf.x, 1.22 - iSelf.x, uCheer ) : 0.0;
           float here = uStanding > 0.5 ? upNow : 1.0 - upNow;
           transformed *= step( 0.5, here );
           float beat = uTime * ( 7.0 + 3.0 * iSelf.y ) + iSelf.y * 40.0;
-          if ( uStanding > 0.5 ) transformed.y += abs( sin( beat ) ) * 1.3;
+          if ( uStanding > 0.5 ) transformed.y += abs( sin( beat ) ) * 1.3 * smoothstep( 0.1, 0.4, uCheer );
           else transformed.x += sin( uTime * ( 0.5 + iSelf.y ) + iSelf.y * 60.0 ) * 0.10 * position.y * 0.1;`,
         );
         shader.fragmentShader = shader.fragmentShader
@@ -89,7 +98,7 @@ export class Crowd {
 
   update(time: number, cheer: number): void {
     // Nobody's standing self is worth drawing while everyone is sat down.
-    if (this.standing) this.standing.visible = cheer > 0.1;
+    if (this.standing) this.standing.visible = this.alwaysUp || cheer > 0.1;
     this.uniforms.uTime.value = time;
     this.uniforms.uCheer.value = cheer;
   }

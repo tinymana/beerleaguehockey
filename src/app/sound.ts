@@ -15,6 +15,8 @@ class Sound {
   private skates: GainNode | null = null;
   private on = true;
   private crowdLevel = 0;
+  /** How big a crowd sounds: a handful of friends is about a quarter of a full house. */
+  private house = 0.25;
 
   /** Called on the first key, click or tap; harmless afterwards. */
   wake(): void {
@@ -98,8 +100,13 @@ class Sound {
     this.crowd ??= this.bed(620, 0.6);
     this.skates ??= this.bed(3400, 1.4);
     this.crowdLevel = Math.max(0, this.crowdLevel - dt * 0.28);
-    if (this.crowd) this.crowd.gain.value += (0.035 + this.crowdLevel * 0.4 - this.crowd.gain.value) * Math.min(1, dt * 6);
+    if (this.crowd) this.crowd.gain.value += ((0.035 + this.crowdLevel * 0.4) * this.house - this.crowd.gain.value) * Math.min(1, dt * 6);
     if (this.skates) this.skates.gain.value += ((pushing ? 0.05 : 0.02) * speed * (0.55 + 0.45 * Math.sin(this.ctx.currentTime * 11)) - this.skates.gain.value) * Math.min(1, dt * 14);
+  }
+
+  /** How many are watching tonight. */
+  setHouse(people: number): void {
+    this.house = Math.min(1, 0.16 + Math.sqrt(Math.max(0, people) / 130) * 0.84);
   }
 
   leaveRink(): void {

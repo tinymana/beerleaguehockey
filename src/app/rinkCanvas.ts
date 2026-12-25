@@ -76,6 +76,9 @@ export class Sharpness {
   /** Even a soft picture was too much: the full rink has to give way to the plain one. */
   struggling = false;
 
+  /** `floor`: how soft the picture may get before the plain rink is the better bargain. A phone's is small already. */
+  constructor(private readonly floor = 0.45) {}
+
   /** Call once a frame. Its own clock, because Phaser evens out the times it hands on. */
   note(now = performance.now()): void {
     const took = this.last > 0 ? now - this.last : 0;
@@ -87,8 +90,8 @@ export class Sharpness {
     this.slow = ms > 27 ? this.slow + ms : Math.max(0, this.slow - ms * 0.5);
     if (this.slow < 1500) return;
     this.slow = 0;
-    if (this.scale > 0.45) this.scale *= ms > 80 ? 0.5 : 0.75;
-    if (this.scale < 0.45 && !this.struggling) {
+    if (this.scale > this.floor) this.scale *= ms > 80 ? 0.5 : 0.75;
+    if (this.scale < this.floor && !this.struggling) {
       this.struggling = true;
       keepPlain();
     }

@@ -55,8 +55,10 @@
         height: var(--rink-h, 100vh);
         display: block;
       }
+      /* Held upright on a phone the ice runs on down behind the thumbs; the graphics keep to the part above them. */
       #rink3d {
         visibility: hidden;
+        height: var(--canvas-h, 100vh);
       }
       body.rink3d #stage {
         visibility: hidden;

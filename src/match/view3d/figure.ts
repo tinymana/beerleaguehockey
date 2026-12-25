@@ -21,13 +21,23 @@ export interface FigureLook {
   beard: number;
   /** Rec league: some wear cages, some a visor, some nothing at all. */
   face: 'cage' | 'visor' | 'open';
+  /** Which of the sculpted heads is his, and whether his hair comes out of the back of the helmet. */
+  head: number;
+  flow: boolean;
   name: string;
   number: string;
   /** Across the front of the sweater. */
   crest: string;
-  /** How broad he is, about 1. */
+  /** How broad he is, about 1, how tall, about 1, and how much beer has gone into it, 0 to 1. */
   width: number;
+  tall: number;
+  belly: number;
 }
+
+/** How many different heads there are. The goalie and the referee have fewer: the nearest one they do have is used. */
+export const HEADS = 6;
+/** From here up a beard is hair standing off his face, not a shadow on it. */
+const WHISKERS = 0.6;
 
 // ---- printing
 
@@ -103,8 +113,11 @@ attribute float aMat;
 varying vec2 vPut;
 varying vec4 vTint;
 flat varying int vMat;
+varying vec3 vRest;
+varying float vOut;
 uniform float uTime;
 uniform float uFlap;
+uniform float uBelly;
 `;
 
 /** Loose cloth stirs: the hem most, the sleeves a little. */
@@ -114,7 +127,10 @@ if ( part <= 2 ) {
   float loose = part == 2 ? 0.25 : smoothstep( 3.4, -2.6, aUv.y );
   float wave = sin( uTime * 13.0 + position.x * 1.7 + position.y * 1.1 ) + 0.6 * sin( uTime * 21.0 - position.z * 2.3 + position.x );
   transformed += normal * wave * loose * uFlap;
+  if ( part <= 1 ) transformed += normal * uBelly * ( part == 0 ? 1.0 : 0.35 ) * exp( - pow( ( aUv.y - 0.7 ) / 2.3, 2.0 ) ) * smoothstep( 3.4, 0.4, abs( aUv.x ) );
 }
+vRest = position;
+vOut = normal.x * sign( position.x );
 `;
 
 const FRAGMENT_HEAD = /* glsl */ `
@@ -129,13 +145,39 @@ uniform float uBeard;
 uniform float uStripes;
 uniform float uPlain;
 uniform sampler2D uPrint;
+uniform sampler2D uWeave;
+uniform vec2 uArm;
+varying vec3 vRest;
+varying float vOut;
+float relief;
+float worn;
 float edge( float at, float x ) { float w = fwidth( x ) * 0.75 + 0.0005; return smoothstep( at - w, at + w, x ); }
 float band( float a, float b, float x ) { return edge( a, x ) * ( 1.0 - edge( b, x ) ); }
 float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 vec3 dress() {
   vec3 c = uColour[ vMat ];
+  relief = 0.0;
+  worn = 0.0;
   if ( uPlain > 0.5 ) return c * vTint.rgb;
   vec2 p = vPut;
+  bool cloth = vMat <= 4 || vMat == 22;
+  if ( cloth ) {
+    // The folds are in the shape; the small creases and the knit are here.
+    vec2 at = vMat == 2 ? vec2( p.x, p.y * 4.0 ) : p;
+    vec4 a = texture2D( uWeave, at / vec2( 9.0, 11.0 ) + 0.21 );
+    vec4 b = texture2D( uWeave, at / 1.35 );
+    float knit = vMat == 3 || vMat == 22 ? 0.35 : 1.0;
+    relief = ( a.r - 0.5 ) * ( vMat == 3 ? 0.60 : 0.52 );
+    c *= 1.0 - ( 0.5 - min( b.g, 0.5 ) ) * 0.42 * knit;
+    c *= 0.94 + 0.10 * a.b;
+  } else if ( vMat == 18 || vMat == 19 || vMat == 8 || vMat == 9 || vMat == 20 || vMat == 5 || vMat == 21 ) {
+    // Leather and plastic that has been in a bag for ten years.
+    vec2 at = p + vRest.z * vec2( 0.6, 0.3 );
+    vec4 a = texture2D( uWeave, at / 3.7 + 0.13 );
+    vec4 b = texture2D( uWeave, at.yx / 1.1 + 0.57 );
+    worn = smoothstep( 0.56, 0.80, a.b ) * 0.8 + smoothstep( 0.62, 0.9, b.b ) * 0.35;
+    relief = vMat == 8 ? ( a.r - 0.5 ) * 0.12 : 0.0;
+  }
   if ( vMat <= 1 ) {
     if ( uStripes > 0.5 ) {
       // An official's stripes run down him.
@@ -163,6 +205,12 @@ vec3 dress() {
     } else {
       c = mix( c, uTrim, band( 0.98, 1.42, p.y ) );
       c = mix( c, uAccent, band( 1.10, 1.30, p.y ) );
+      // His number again, on the outside of each arm.
+      vec2 q = vec2( 0.5 - ( p.x - mix( uArm.x, uArm.y, p.y ) ) * sign( vRest.x ) / 2.15, ( 0.86 - p.y ) / 0.44 );
+      if ( vOut > 0.25 && q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 ) {
+        vec4 ink = texture2D( uPrint, vec2( 0.09 + q.x * 0.82, 0.555 + q.y * 0.30 ) );
+        c = mix( c, ink.rgb / max( ink.a, 0.001 ), ink.a );
+      }
     }
   } else if ( vMat == 3 ) {
     c = mix( c, uTrim, band( 1.22, 1.62, p.x ) * 0.92 );
@@ -172,15 +220,44 @@ vec3 dress() {
     // Clear tape round the shin pads.
   } else if ( vMat == 6 ) {
     c = mix( c, uColour[ 24 ] * 0.8 + c * 0.18, clamp( p.x, 0.0, 1.0 ) * uBeard );
+  } else if ( vMat == 8 ) {
+    // The rolls in his colour, a stripe round the cuff, and a tan palm.
+    c = mix( c, uTrim, band( -1.98, -1.78, p.x ) * 0.9 );
+    c = mix( c, vec3( 0.36, 0.235, 0.13 ), ( 1.0 - edge( -0.18, p.y ) ) * edge( -1.3, p.x ) );
+  } else if ( vMat == 24 ) {
+    // Strands.
+    float s = texture2D( uWeave, vec2( p.x * 1.7, p.y * 0.12 ) ).b;
+    c *= 0.62 + 0.8 * s;
+    relief = s * 0.05;
   } else if ( vMat == 18 ) {
     c = mix( c, uColour[ 0 ], band( 2.55, 5.6, p.y ) );
     c = mix( c, uAccent, band( 2.45, 2.75, p.y ) + band( -5.4, -4.7, p.y ) );
     c = mix( c, uColour[ 0 ], band( -4.35, -0.85, p.y ) * edge( 0.2, p.x + 0.35 * p.y + 1.2 ) );
+    // Stitching along the rolls, and the face of the pad scuffed by posts and pucks.
+    float seam = 0.0;
+    for ( int i = 0; i < 4; i ++ ) seam = max( seam, 1.0 - smoothstep( 0.03, 0.075, abs( p.y - ( i == 0 ? 2.45 : i == 1 ? 1.40 : i == 2 ? 0.35 : - 0.75 ) ) ) );
+    seam = max( seam * ( 1.0 - edge( 0.98, p.x ) ), 1.0 - smoothstep( 0.03, 0.075, abs( p.x - 1.02 ) ) );
+    c *= 1.0 - 0.55 * seam;
+    worn = min( 1.0, worn * 1.4 + 0.25 * smoothstep( -3.0, -6.0, p.y ) );
+    c = mix( c, vec3( 0.045 ), worn * 0.26 );
   } else if ( vMat == 19 ) {
     c = mix( c, uColour[ 0 ], band( 0.15, 9.0, p.y * 0.8 + 0.25 * p.x ) );
+    // The webbing between thumb and fingers.
+    vec2 w = abs( fract( vec2( p.x + p.y, p.x - p.y ) * 1.7 ) - 0.5 );
+    c = mix( c, vec3( 0.05 ), smoothstep( 2.2, 2.3, p.y ) * smoothstep( 0.30, 0.40, max( w.x, w.y ) ) * step( vTint.r, 0.9 ) );
+    c = mix( c, vec3( 0.045 ), worn * 0.26 );
+  } else if ( vMat == 9 ) {
+    // Toe caps shine; snow sticks to the rest.
+    float snow = smoothstep( 1.35, 0.15, vRest.y + worn * 0.9 ) * 0.55;
+    c = mix( c + worn * 0.035, vec3( 0.80, 0.84, 0.88 ), snow * smoothstep( 0.35, 0.65, texture2D( uWeave, vRest.xz / 2.1 ).b ) );
   } else if ( vMat == 20 ) {
     c = mix( c, uTrim, band( 0.0, 0.5, abs( p.x ) - 0.55 + 0.5 * p.y ) );
     c = mix( c, uAccent, 1.0 - edge( -0.95, p.y ) );
+    c = mix( c, vec3( 0.03 ), worn * 0.25 );
+  } else if ( vMat == 5 ) {
+    c = mix( c, vec3( 0.03 ) + c * 0.4, worn * 0.4 );
+  } else if ( vMat == 21 ) {
+    c = mix( c, vec3( 0.04 ), worn * 0.45 );
   }
   return c * vTint.rgb;
 }
@@ -198,6 +275,52 @@ export interface Uniforms {
   uPrint: { value: THREE.Texture };
   uTime: { value: number };
   uFlap: { value: number };
+  uBelly: { value: number };
+  uWeave: { value: THREE.Texture };
+  /** Where the middle of a sleeve is, front to back, at the shoulder and at the elbow. */
+  uArm: { value: THREE.Vector2 };
+}
+
+let weave: THREE.Texture | null = null;
+
+/** A tile that repeats: r creases, g the knit, b blotches. Worked out once. */
+export function weaveTile(): THREE.Texture {
+  if (weave) return weave;
+  const n = 256;
+  const data = new Uint8Array(n * n * 4);
+  const rnd = (x: number, y: number, s: number): number => {
+    const v = Math.sin(x * 127.1 + y * 311.7 + s * 74.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  /** Smooth noise with `a` by `b` cells across the tile, running over its edges. */
+  const noise = (u: number, v: number, a: number, b: number, s: number): number => {
+    const [x, y] = [u * a, v * b];
+    const [i, k] = [Math.floor(x), Math.floor(y)];
+    const f = (t: number): number => t * t * (3 - 2 * t);
+    const [p, q] = [f(x - i), f(y - k)];
+    const at = (o: number, r: number): number => rnd((i + o) % a, (k + r) % b, s);
+    return (at(0, 0) * (1 - p) + at(1, 0) * p) * (1 - q) + (at(0, 1) * (1 - p) + at(1, 1) * p) * q;
+  };
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const [u, v] = [x / n, y / n];
+      // Creases are sharp on top and wide below: noise folded over on itself, pulled out along the cloth and bent.
+      const [bu, bv] = [(u + 0.09 * noise(u, v, 3, 3, 9) + 1) % 1, (v + 0.12 * noise(u, v, 4, 3, 5) + 1) % 1];
+      const fold = (a: number, b: number, s: number): number => 1 - Math.abs(noise(bu, bv, a, b, s) * 2 - 1);
+      const crease = 0.5 * fold(4, 6, 1) ** 2 + 0.3 * fold(7, 12, 2) ** 2 + 0.2 * fold(15, 21, 3);
+      const stitch = 0.5 + 0.5 * Math.sin(v * Math.PI * 2 * 26) * Math.cos((u * 26 + (Math.floor(v * 26) % 2) * 0.5) * Math.PI * 2);
+      const blot = 0.5 * noise(u, v, 5, 5, 4) + 0.3 * noise(u, v, 13, 13, 6) + 0.2 * noise(u, v, 41, 37, 7);
+      data.set([Math.round(crease * 255), Math.round(stitch * 255), Math.round(Math.max(0, Math.min(1, (blot - 0.5) * 1.6 + 0.5)) * 255), 255], (y * n + x) * 4);
+    }
+  }
+  weave = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  weave.wrapS = weave.wrapT = THREE.RepeatWrapping;
+  weave.magFilter = THREE.LinearFilter;
+  weave.minFilter = THREE.LinearMipmapLinearFilter;
+  weave.generateMipmaps = true;
+  weave.anisotropy = 4;
+  weave.needsUpdate = true;
+  return weave;
 }
 
 export function dressed(uniforms: Uniforms, side: THREE.Side = THREE.DoubleSide): THREE.MeshStandardMaterial {
@@ -209,7 +332,18 @@ export function dressed(uniforms: Uniforms, side: THREE.Side = THREE.DoubleSide)
       FRAGMENT_HEAD +
       shader.fragmentShader
         .replace('#include <color_fragment>', 'diffuseColor.rgb = dress();')
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = uFinish[ vMat ].x;')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp( uFinish[ vMat ].x + worn * 0.25, 0.0, 1.0 );')
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `
+          if ( uPlain < 0.5 ) {
+            vec3 px = dFdx( - vViewPosition ), py = dFdy( - vViewPosition );
+            vec3 r1 = cross( py, normal ), r2 = cross( normal, px );
+            float det = dot( px, r1 ) * faceDirection;
+            vec3 slope = sign( det ) * ( dFdx( relief ) * r1 + dFdy( relief ) * r2 );
+            normal = normalize( abs( det ) * normal - slope );
+          }`,
+        )
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = uFinish[ vMat ].y;')
         .replace(
           '#include <aomap_fragment>',
@@ -346,6 +480,14 @@ function bindOf(model: Model): THREE.Matrix4[] {
   return b;
 }
 
+/** Front to back, where a sleeve's middle is at the shoulder and the elbow, in the stance the figure was made in. */
+function sleeveMiddle(model: Model): THREE.Vector2 {
+  const j = model.joints as unknown as Stance;
+  const front = new THREE.Vector3(1, 0, 0).cross(new THREE.Vector3(...j.up)).normalize();
+  const off = (p: V3): number => front.dot(new THREE.Vector3(...minus(p, j.pelvis)));
+  return new THREE.Vector2(off(j.shoulders[0]), off(j.elbows[0]));
+}
+
 export interface FigureModels { fine: Model; plain: Model }
 
 export class Figure {
@@ -353,6 +495,8 @@ export class Figure {
   private readonly frames: THREE.Matrix4[];
   private readonly bones: THREE.Bone[];
   private readonly fine: THREE.SkinnedMesh;
+  /** His head and what is on it. */
+  private readonly top: THREE.SkinnedMesh;
   /** The same man in fewer triangles: his shadow and his reflection. */
   private readonly plain: THREE.SkinnedMesh;
   private readonly visor: THREE.Mesh | null = null;
@@ -376,6 +520,9 @@ export class Figure {
       uPrint: { value: print },
       uTime: { value: 0 },
       uFlap: { value: 0 },
+      uBelly: { value: look.belly * 1.5 },
+      uWeave: { value: weaveTile() },
+      uArm: { value: sleeveMiddle(main) },
     };
     // Hair is asked for by number in the shader: keep it last.
     this.frames = main.bones.map(() => new THREE.Matrix4());
@@ -385,9 +532,13 @@ export class Figure {
       b.matrixAutoUpdate = false;
       this.root.add(b);
     }
-    const face = look.kind === 'goalie' ? [] : look.face === 'cage' ? ['cage'] : [];
-    const wear = ['body', 'helmet', ...face];
-    const mesh = (model: Model, tag: string, material: THREE.Material): THREE.SkinnedMesh => {
+    const has = (g: string): boolean => main.groups.some((x) => x.name === g);
+    let who = look.head % HEADS;
+    while (!has(`face${who}`)) who = (who + 1) % HEADS;
+    const top = [`face${who}`, look.flow ? 'flow' : 'hair', 'helmet'];
+    if (look.beard >= WHISKERS) top.push(`beard${who}`);
+    if (look.kind !== 'goalie' && look.face === 'cage') top.push('cage');
+    const mesh = (model: Model, tag: string, wear: readonly string[], material: THREE.Material): THREE.SkinnedMesh => {
       const m = new THREE.SkinnedMesh(geometryOf(`${look.kind}/${tag}/${wear.join('+')}`, model, wear), material);
       m.bind(skeleton, new THREE.Matrix4());
       m.frustumCulled = false;
@@ -396,11 +547,14 @@ export class Figure {
     };
     this.seen = dressed(this.uniforms);
     this.unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-    this.fine = mesh(main, options.light ? 'plain' : 'fine', this.seen);
-    this.plain = mesh(files.plain, 'plain', this.unseen);
+    const tag = main === files.plain ? 'plain' : 'fine';
+    this.fine = mesh(main, tag, ['body'], this.seen);
+    this.top = mesh(main, tag, top, this.seen);
+    const all = files.plain.groups.map((g) => g.name).filter((g) => ['body', 'hair', 'helmet'].includes(g));
+    this.plain = mesh(files.plain, 'plain', [...all, ...files.plain.groups.map((g) => g.name).filter((g) => g.startsWith('face')).slice(0, 1)], this.unseen);
     this.plain.castShadow = true;
     this.plain.visible = !options.light;
-    this.fine.receiveShadow = !options.light;
+    this.fine.receiveShadow = this.top.receiveShadow = !options.light;
     if (look.kind !== 'goalie' && look.face === 'visor') {
       const glass = new THREE.MeshStandardMaterial({ color: 0xbfd2dc, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.16, envMapIntensity: 1.6, side: THREE.DoubleSide, depthWrite: false });
       this.visor = new THREE.SkinnedMesh(geometryOf(`${look.kind}/visor`, main, ['visor']), glass);
@@ -410,7 +564,7 @@ export class Figure {
       this.root.add(this.visor);
       this.junk.push(glass);
     }
-    this.root.scale.set(look.width, 1, look.width);
+    this.root.scale.set(look.width, look.tall, look.width);
     this.junk.push(print, this.seen, this.unseen, skeleton);
   }
 
@@ -424,14 +578,14 @@ export class Figure {
 
   /** For the mirror pass the plain copy is what is drawn; for the picture, the fine one. */
   mirror(on: boolean): void {
-    this.fine.visible = !on;
+    this.fine.visible = this.top.visible = !on;
     this.plain.material = on ? this.seen : this.unseen;
     if (this.visor) this.visor.visible = !on;
   }
 
   /** Skip the fine copy when he is nowhere in the picture. */
   show(fine: boolean): void {
-    this.fine.visible = fine;
+    this.fine.visible = this.top.visible = fine;
     if (this.visor) this.visor.visible = fine;
   }
 

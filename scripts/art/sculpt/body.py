@@ -116,7 +116,7 @@ def socks(j, b):
     return np.r_[out[0][0], out[1][0]], np.r_[out[0][1], out[1][1] + n]
 
 
-def jersey(j, b, faces=9000, frames=52):
+def jersey(j, b, faces=17000, frames=58):
     """Cut as a loose bag with sleeves, then dropped on the padding."""
     up, P, N = j['up'], j['pelvis'], j['neck']
     R = rotated(up)
@@ -124,17 +124,18 @@ def jersey(j, b, faces=9000, frames=52):
     on = lambda t, z=0.0, x=0.0: P + up * t + R[2] * z + v(x, 0, 0)
     w = 1.12 if b.goalie else 1.0
     bag = union(
-        ell(on(-2.0, -0.1), (3.05 * k * w, 2.6, 2.60 * k * w), R),
+        ell(on(-2.4, -0.1), (3.15 * k * w, 3.2, 2.72 * k * w), R),
         ell(on(1.6, 0.25 + b.belly * 0.5), (2.95 * k * w, 3.0, (2.45 + b.belly) * k * w), R),
         ell(on(4.7, 0.05), (3.05 * k * w, 2.5, 2.25 * k * w), R),
         ell(on(6.0, -0.05), (2.75 * k * w, 1.2, 1.95 * k * w), R),
         cone(on(6.9, -0.05, 0.4), j['shoulders'][0] + v(0.1, 0.6, 0), 1.22, 1.15),
         cone(on(6.9, -0.05, -0.4), j['shoulders'][1] + v(-0.1, 0.6, 0), 1.22, 1.15), k=0.9)
-    parts = [bag]
+    parts, sleeves = [bag], []
     for i, s in enumerate((1, -1)):
         S, E, H = j['shoulders'][i], j['elbows'][i], j['hands'][i]
         d = (H - E) / np.linalg.norm(H - E)
-        parts += [ell(S + v(s * 0.35, 0.25, 0), (1.34 * k, 1.10, 1.32 * k)), cone(S, E, 1.16 * k, 1.06 * k), ell(E, (1.06, 1.08, 1.06)), cone(E, H + d * 1.2, 1.02 * k, 0.80)]
+        sleeves.append(union(ell(S + v(s * 0.35, 0.25, 0), (1.34 * k, 1.10, 1.32 * k)), cone(S, E, 1.16 * k, 1.06 * k), ell(E, (1.06, 1.08, 1.06)), cone(E, H + d * 1.2, 1.02 * k, 0.80)))
+        parts.append(sleeves[-1])
     f = union(*parts, k=0.55)
     V, F = mesh(f, (-8, 4.0, -6.5), (8, 19.5, 9), 0.2)
     V, F = kit.tidy(V, F, 6)
@@ -163,7 +164,9 @@ def jersey(j, b, faces=9000, frames=52):
         side = (V[:, 0] * s > 0) & (near | (np.minimum(da, dc) < 2.3))
         seams[side] = seam[side]
         which[side] = s
-        on_arm = (seam > 0) & (np.minimum(da, dc) < 2.3) & (V[:, 0] * s > 0)
+        # Past the shoulder, it is sleeve only where it lies nearer the sleeve's own shape than the body's: his arm may hang against his side.
+        own = (ta < 0.35) | (sleeves[i](V) < bag(V))
+        on_arm = (seam > 0) & (np.minimum(da, dc) < 2.3) & (V[:, 0] * s > 0) & own
         arm[on_arm] = s
         pos = np.where(da < dc, np.clip(ta, 0, 1), 1 + np.clip(tc, 0, 1.4))
         along[on_arm] = pos[on_arm]
@@ -171,7 +174,8 @@ def jersey(j, b, faces=9000, frames=52):
         body_side = side & ~on_arm
         along[body_side] = np.where(da < dc, np.minimum(ta, 1), 1)[body_side]
     # Cut the openings: neck, hem, cuffs.
-    hem, cuff = -2.75, 1.86
+    # Hockey sweaters hang long: over the seat, half way down the pants.
+    hem, cuff = -3.45, 1.86
     neck_c = N + up * 0.55
     gone = (arm == 0) & (t < hem) | (arm != 0) & (along > cuff) | (np.linalg.norm((V - neck_c) * v(1, 0.9, 1), axis=1) < 1.16)
     keep = ~gone[F].any(1)
@@ -193,9 +197,9 @@ def jersey(j, b, faces=9000, frames=52):
     # The collar is sewn in; the cuffs are tucked at the wrist.
     pins = np.where(edge & (np.linalg.norm(V - neck_c, axis=1) < 1.9), 1.0, 0.0)
     pins = np.where(edge & (arm != 0), 0.55, pins)
-    V2 = kit.drape((V, F), (bv, bf), pins, frames=frames, stiff=18, bend=0.10, mass=0.3, thick=0.005, shrink=-0.02)
+    V2 = kit.drape((V, F), (bv, bf), pins, frames=frames, stiff=16, bend=0.045, mass=0.3, thick=0.005, shrink=-0.03)
     # A clean hem.
-    for _ in range(3):
+    for _ in range(9):
         V2 = fair_border(V2, F, edge & (arm == 0))
     return V2, F, rest, (bv, bf)
 

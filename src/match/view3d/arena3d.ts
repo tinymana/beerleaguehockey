@@ -1,7 +1,7 @@
 /**
- * The building for the 2.5D view: boards, glass, nets, benches, bleachers, scoreboard and the crowd, made in code from the
- * same geometry the simulation plays on (sim/rink.ts), so what you see is what the puck hits. Physically based
- * materials, a lit sheet in a dim barn. Temporary, code-made art (Decision 111).
+ * The building for the 2.5D view: boards, glass, nets, benches, a town's public skating rink round them and the few
+ * people in it, made in code from the same geometry the simulation plays on (sim/rink.ts), so what you see is what the
+ * puck hits. Temporary, code-made art (Decisions 111, 115).
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -20,7 +20,11 @@ const END_GLASS = 24;
 /** The gate for the ice machine: where along the boards (3D z) and half its width. */
 export const GATE = { z: -212, half: 27 } as const;
 /** How dark it is away from the ice. */
-const DIM = 0.34;
+const DIM = 0.5;
+/** How far the walls stand from the boards, and how high the roof is. */
+const ROOM = { side: 56, end: 92, roof: 150 } as const;
+/** The most people who come to an ordinary game (Decision 115). More than this is a playoff crowd. */
+export const TURNOUT = 10;
 
 const matt = (color: number, roughness = 0.8, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
 /** Something out of the light: the building beyond the glass. */
@@ -209,38 +213,128 @@ function netPicture(): HTMLCanvasElement {
   return c;
 }
 
-/** Poured concrete, or painted block when `courses` is set. */
-function rough(seed: number, base: string, courses = 0): HTMLCanvasElement {
-  const [c, g] = canvas(512, 512);
-  const rng = new Rng(seed).fork('rough');
-  g.fillStyle = base;
-  g.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 1400; i++) {
-    g.fillStyle = rng.next() < 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.05)';
-    const s = 2 + rng.next() * rng.next() * 60;
-    g.beginPath();
-    g.ellipse(rng.next() * 512, rng.next() * 512, s, s * (0.3 + rng.next() * 0.7), rng.next() * 3, 0, 7);
-    g.fill();
-  }
-  if (courses) {
-    g.strokeStyle = 'rgba(0,0,0,0.35)';
-    g.lineWidth = 3;
-    for (let y = 0; y < 512; y += 512 / courses) {
+/** Painted block, 24 courses high: a dark band to the height of a shoulder, a stripe, and pale above. Repeats across, and the top repeats up. */
+function blockWall(seed: number): HTMLCanvasElement {
+  const [c, g] = canvas(768, 1152);
+  const rng = new Rng(seed).fork('wall');
+  g.fillStyle = '#d9dcd8';
+  g.fillRect(0, 0, 768, 1152);
+  // One tile is 144 units tall and 96 wide: eight pixels to the unit.
+  const y = (up: number): number => 1152 - up * 8;
+  g.fillStyle = '#2a4a7c';
+  g.fillRect(0, y(26), 768, 26 * 8);
+  g.fillStyle = '#c8a02e';
+  g.fillRect(0, y(28.4), 768, 2.4 * 8);
+  const [bw, bh] = [64, 32];
+  for (let row = 0; row < 36; row++) {
+    for (let i = -1; i < 12; i++) {
+      const x = i * bw + (row % 2 ? bw / 2 : 0);
+      g.fillStyle = rng.next() < 0.5 ? `rgba(255,255,255,${rng.next() * 0.07})` : `rgba(0,0,0,${rng.next() * 0.07})`;
+      g.fillRect(x, row * bh, bw, bh);
+      g.strokeStyle = 'rgba(20,26,34,0.30)';
+      g.lineWidth = 2.4;
+      g.strokeRect(x, row * bh, bw, bh);
+      g.strokeStyle = 'rgba(255,255,255,0.22)';
+      g.lineWidth = 1.2;
       g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(512, y);
-      const shift = (y / (512 / courses)) % 2 ? 32 : 0;
-      for (let x = shift; x < 512; x += 64) {
-        g.moveTo(x, y);
-        g.lineTo(x, y + 512 / courses);
-      }
+      g.moveTo(x + 2, row * bh + 3);
+      g.lineTo(x + bw - 2, row * bh + 3);
       g.stroke();
     }
+  }
+  // Puck marks and scuffs, low down.
+  for (let i = 0; i < 70; i++) {
+    g.fillStyle = `rgba(8,8,10,${0.12 + rng.next() * 0.3})`;
+    g.beginPath();
+    g.ellipse(rng.next() * 768, y(rng.next() * rng.next() * 40), 2 + rng.next() * 7, 2 + rng.next() * 3, rng.next() * 3, 0, 7);
+    g.fill();
   }
   return c;
 }
 
-export interface ArenaOptions { light: boolean }
+/** Rubber flooring: black, with flecks, and paler where everybody walks. */
+function flecks(seed: number): HTMLCanvasElement {
+  const [c, g] = canvas(512, 512);
+  const rng = new Rng(seed).fork('floor');
+  g.fillStyle = '#33373c';
+  g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 4200; i++) {
+    g.fillStyle = ['rgba(190,196,204,0.5)', 'rgba(70,110,170,0.6)', 'rgba(10,10,12,0.6)'][rng.int(3)] as string;
+    g.fillRect(rng.next() * 512, rng.next() * 512, 1 + rng.next() * 2.4, 1 + rng.next() * 2.4);
+  }
+  return c;
+}
+
+/** Through the lobby window: the skate counter, a menu board, tables, people's coats. Out of focus on purpose. */
+function lobbyPicture(): HTMLCanvasElement {
+  const [c, g] = canvas(1024, 256);
+  const back = g.createLinearGradient(0, 0, 0, 256);
+  back.addColorStop(0, '#f1dcae');
+  back.addColorStop(0.65, '#d9a866');
+  back.addColorStop(1, '#6e4a2c');
+  g.fillStyle = back;
+  g.fillRect(0, 0, 1024, 256);
+  g.filter = 'blur(1.6px)';
+  // Lamps.
+  g.fillStyle = '#fffbe9';
+  for (let x = 40; x < 1024; x += 170) g.fillRect(x, 14, 96, 11);
+  // Racks of rental skates.
+  g.fillStyle = '#5a3a22';
+  g.fillRect(36, 58, 250, 122);
+  const rng = new Rng(12).fork('lobby');
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 13; x++) {
+    g.fillStyle = rng.next() < 0.75 ? '#1c4f94' : '#3a2417';
+    g.fillRect(44 + x * 18.4, 66 + y * 29, 12, 16);
+    g.fillStyle = '#d5dade';
+    g.fillRect(44 + x * 18.4, 82 + y * 29, 13, 3);
+  }
+  // The counter, and somebody behind it.
+  g.fillStyle = '#17386f';
+  g.fillRect(20, 178, 300, 78);
+  g.fillStyle = '#e8d8b8';
+  g.fillRect(14, 170, 312, 11);
+  const person = (x: number, y: number, coat: string, skin: string, k = 1): void => {
+    g.fillStyle = coat;
+    g.beginPath();
+    g.roundRect(x - 23 * k, y, 46 * k, 90 * k, 14 * k);
+    g.fill();
+    g.fillStyle = skin;
+    g.beginPath();
+    g.arc(x, y - 15 * k, 14 * k, 0, 7);
+    g.fill();
+  };
+  person(360, 122, '#8a2a30', '#d9a585');
+  // The snack bar and its board.
+  g.fillStyle = '#20262b';
+  g.fillRect(700, 40, 284, 62);
+  g.fillStyle = '#f6e27a';
+  for (let i = 0; i < 4; i++) g.fillRect(714 + (i % 2) * 138, 52 + Math.floor(i / 2) * 24, 96 - i * 9, 7);
+  g.fillStyle = '#a8322a';
+  g.fillRect(690, 176, 310, 80);
+  g.fillStyle = '#e8d8b8';
+  g.fillRect(684, 168, 322, 11);
+  g.fillStyle = '#c33';
+  g.fillRect(720, 122, 40, 47);
+  // Tables in the middle.
+  g.fillStyle = '#4b2f1d';
+  g.fillRect(430, 196, 92, 9);
+  g.fillRect(560, 202, 100, 9);
+  person(596, 140, '#2c4a3a', '#8a5a3e', 0.9);
+  g.filter = 'none';
+  // Fogged at the bottom, and the shine of the glass.
+  const fog = g.createLinearGradient(0, 150, 0, 256);
+  fog.addColorStop(0, 'rgba(235,240,245,0)');
+  fog.addColorStop(1, 'rgba(235,240,245,0.34)');
+  g.fillStyle = fog;
+  g.fillRect(0, 150, 1024, 106);
+  return c;
+}
+
+export interface ArenaOptions {
+  light: boolean;
+  /** How many have come to watch. Up to TURNOUT on an ordinary night; more is a playoff crowd and fills the place. */
+  people: number;
+}
 
 /** What the scoreboard on the end wall says. */
 export interface Board { names: readonly [string, string]; score: readonly [number, number]; clock: string; period: string }
@@ -251,6 +345,7 @@ export class Arena3D {
   readonly house = new THREE.Group();
   private place: THREE.Group = this.root;
   private nearRail: THREE.Mesh[] = [];
+  private readonly rafters: THREE.Mesh[] = [];
   private readonly nets: Record<RinkEnd, THREE.Group>;
   private readonly lamps: Record<RinkEnd, { light: THREE.PointLight; glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; time: number }>;
   private ripple: Record<RinkEnd, number> = { top: 0, bottom: 0 };
@@ -270,7 +365,7 @@ export class Arena3D {
     this.benches();
     this.root.add(this.house);
     this.place = this.house;
-    this.stands(files);
+    this.building(files);
     this.garage();
     this.led = this.scoreboard();
   }
@@ -457,98 +552,235 @@ export class Arena3D {
     this.mesh(merge(bottles), matt(0xe6e9ea, 0.3));
   }
 
-  /** A small-town barn: rubber floor, aluminium bleachers on concrete up both sides and the far end, a block wall behind. */
-  private stands(files: Models): void {
+  /**
+   * The building (Decision 115): a town's public skating rink. Painted block walls close round the boards, a rubber floor,
+   * two little sets of aluminium bleachers at the far end with the lobby window between them, and what a public rink has
+   * lying about. Every name on the walls is a placeholder.
+   */
+  private building(files: Models): void {
     const r = this.rink;
-    const rng = new Rng(77).fork('stands');
+    const rng = new Rng(77).fork('rink');
     const half = (r.right - r.left) / 2;
     const deep = (r.bottom - r.top) / 2;
-    const cement = this.keep(texture(rough(5, '#8b8c8b')));
-    cement.wrapS = cement.wrapT = THREE.RepeatWrapping;
-    // The floor round the sheet, with a hole for the ice.
-    const floor = new THREE.Shape([new THREE.Vector2(-900, -900), new THREE.Vector2(900, -900), new THREE.Vector2(900, 900), new THREE.Vector2(-900, 900)]);
+    const [side, back, front, top] = [half + ROOM.side, -deep - ROOM.end, deep + 260, ROOM.roof];
+    // The floor round the sheet: black rubber with flecks in it, worn grey by skates, with a hole for the ice.
+    const rubber = this.keep(texture(flecks(5)));
+    rubber.wrapS = rubber.wrapT = THREE.RepeatWrapping;
+    const floor = new THREE.Shape([new THREE.Vector2(-side, -front), new THREE.Vector2(side + 150, -front), new THREE.Vector2(side + 150, -back), new THREE.Vector2(-side, -back)]);
     floor.holes.push(new THREE.Path(outline(r, 2.6).map((p) => new THREE.Vector2(p.x, -p.z))));
     const ground = new THREE.ShapeGeometry(floor).rotateX(-Math.PI / 2).translate(0, -0.3, 0);
     const uvs = ground.getAttribute('uv');
-    for (let i = 0; i < uvs.count; i++) uvs.setXY(i, uvs.getX(i) / 90, uvs.getY(i) / 90);
-    this.mesh(ground, dim(0x6c727a, 0.75, { map: cement }));
+    for (let i = 0; i < uvs.count; i++) uvs.setXY(i, uvs.getX(i) / 64, uvs.getY(i) / 64);
+    this.mesh(ground, dim(0xffffff, 0.8, { map: rubber }), true);
 
-    const step = 14;
-    const rows = 8;
-    const planks: THREE.BufferGeometry[] = [];
-    const steps: THREE.BufferGeometry[] = [];
-    const feet: THREE.BufferGeometry[] = [];
-    const nose: THREE.BufferGeometry[] = [];
+    // Walls: painted block, dark below and pale above, the way it hides scuffs.
+    const block2 = this.keep(texture(blockWall(9)));
+    block2.wrapS = block2.wrapT = THREE.RepeatWrapping;
+    const paint = dim(0xffffff, 0.72, { map: block2 });
+    const wall = (w: number, h: number, y: number): THREE.PlaneGeometry => {
+      const g = new THREE.PlaneGeometry(w, h);
+      const uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / 96, (y - h / 2 + uv.getY(i) * h) / 144);
+      return g.translate(0, y, 0) as THREE.PlaneGeometry;
+    };
+    const walls = [wall(side * 2, top, top / 2).translate(0, 0, back), wall(front - back, top, top / 2).rotateY(Math.PI / 2).translate(-side, 0, (front + back) / 2)];
+    // The right-hand wall has the garage in it.
+    const [g0, g1] = [GATE.z - GATE.half - 4, GATE.z + GATE.half + 4];
+    walls.push(wall(g0 - back, top, top / 2).rotateY(-Math.PI / 2).translate(side, 0, (g0 + back) / 2), wall(front - g1, top, top / 2).rotateY(-Math.PI / 2).translate(side, 0, (front + g1) / 2), wall(g1 - g0, top - 40, 40 + (top - 40) / 2).rotateY(-Math.PI / 2).translate(side, 0, GATE.z));
+    this.mesh(merge(walls), paint, true);
+    // A steel roof on trusses, with the lamps hung from it.
+    this.mesh(new THREE.PlaneGeometry(side * 2, front - back).rotateX(Math.PI / 2).translate(0, top, (front + back) / 2), dim(0x9aa3ad, 0.8));
+    const steel: THREE.BufferGeometry[] = [];
+    const lamps: THREE.BufferGeometry[] = [];
+    for (let z = back + 60; z < front; z += 90) {
+      steel.push(new THREE.BoxGeometry(side * 2, 3, 2.4).translate(0, top - 4, z), new THREE.BoxGeometry(side * 2, 2, 2).translate(0, top - 19, z));
+      for (let i = 0, x = -side; x < side - 10; i++, x += 22) {
+        const web = new THREE.BoxGeometry(1.2, 26.5, 1.2).rotateZ(i % 2 ? 0.98 : -0.98);
+        steel.push(web.scale(1, 0.55, 1).translate(x + 11, top - 11.5, z));
+      }
+      for (const x of [-half * 0.55, half * 0.55]) lamps.push(new THREE.BoxGeometry(34, 1.6, 9).translate(x, top - 24, z + 45));
+    }
+    // The broadcast camera is up among them, so they are only there for the shots from the ice.
+    this.rafters.push(this.mesh(merge(steel), dim(0xb9c0c6, 0.6)), this.mesh(merge(lamps), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.85, 4.5) })));
+
+    this.lobby(back);
+    this.seating(files, rng, back);
+    this.clutter(rng, side, back, deep);
+  }
+
+  /** The window into the warm part, with the lights on, and the signs on the end wall. */
+  private lobby(back: number): void {
+    const z = back + 0.6;
+    const picture = this.keep(texture(lobbyPicture()));
+    const glow = new THREE.MeshBasicMaterial({ map: picture, color: new THREE.Color(0.95, 0.9, 0.82) });
+    this.mesh(new THREE.PlaneGeometry(96, 24).translate(0, 20, z), glow);
+    const frames: THREE.BufferGeometry[] = [new THREE.BoxGeometry(100, 1.8, 2.4).translate(0, 32.6, z), new THREE.BoxGeometry(100, 1.8, 3.4).translate(0, 7.6, z)];
+    for (const x of [-49, -24, 0, 24, 49]) frames.push(new THREE.BoxGeometry(1.6, 25, 2.4).translate(x, 20, z));
+    this.mesh(merge(frames), dim(0x5e666e, 0.45, { metalness: 0.6 }));
+    const sign = (draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number, x: number, y: number, at: [number, number] = [z, 0], bright = 1): void => {
+      const [c, g] = canvas(Math.round(w * 9), Math.round(h * 9));
+      draw(g, c.width, c.height);
+      const m = dim(0xffffff, 0.7, { map: this.keep(texture(c)), transparent: true });
+      m.color.multiplyScalar(bright);
+      this.mesh(new THREE.PlaneGeometry(w, h).rotateY(at[1]).translate(x, y, at[0]), m);
+    };
+    const words = (text: string, ink: string, size: number, font = LETTERS) => (g: CanvasRenderingContext2D, w: number, h: number): void => {
+      g.font = `800 ${Math.round(h * size)}px ${font}`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillStyle = ink;
+      g.fillText(text, w / 2, h * 0.54, w * 0.98);
+    };
+    const board = (lines: readonly [string, number, string][], paper: string) => (g: CanvasRenderingContext2D, w: number, h: number): void => {
+      g.fillStyle = paper;
+      g.fillRect(0, 0, w, h);
+      g.strokeStyle = 'rgba(0,0,0,0.45)';
+      g.lineWidth = 5;
+      g.strokeRect(5, 5, w - 10, h - 10);
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      let y = h * 0.06;
+      for (const [text, size, ink] of lines) {
+        g.font = `800 ${Math.round(h * size)}px ${LETTERS}`;
+        g.fillStyle = ink;
+        g.fillText(text, w / 2, y + (h * size) / 2, w * 0.92);
+        y += h * size * 1.12;
+      }
+    };
+    // The town's name is on the creative director's map; the rest is stand-in.
+    sign(words('PUCK FALLS', '#17386f', 0.9), 92, 17, -112, 62, [z, 0], 1.1);
+    sign(words('COMMUNITY RINK', '#17386f', 0.9), 100, 17, 114, 62, [z, 0], 1.1);
+    sign(board([['PUBLIC SKATE', 0.24, '#b01f2c'], ['FRI 7 TO 9   SAT 1 TO 3', 0.17, '#1a2230'], ['SUN 1 TO 3   $5', 0.17, '#1a2230'], ['NO STICKS. NO PUCKS.', 0.15, '#1a2230']], '#e9e4d4'), 44, 21, -70, 41);
+    sign(board([['SKATE RENTAL', 0.36, '#ffffff'], ['$4   ALL SIZES', 0.28, '#ffd34d']], '#17386f'), 38, 13, 70, 41);
+    const side = (this.rink.right - this.rink.left) / 2 + ROOM.side - 0.6;
+    sign(board([['WELCOME TO', 0.2, '#ffd34d'], ['PUBLIC SKATE', 0.34, '#ffffff'], ['PLEASE SKATE THE SAME WAY ROUND', 0.13, '#ffffff']], '#8f1822'), 70, 26, -side, 44, [-120, Math.PI / 2]);
+    sign(board([['HELMETS SAVE HEADS', 0.34, '#1a2230'], ['ASK AT THE COUNTER', 0.24, '#1a2230']], '#ffd34d'), 60, 17, -side, 42, [60, Math.PI / 2]);
+    sign(board([['SNACK BAR', 0.44, '#ffffff'], ['FRIES   COFFEE   HOT CHOCOLATE', 0.2, '#ffd34d']], '#1f5a3a'), 62, 18, side, 44, [-40, -Math.PI / 2]);
+    // Banners from years nobody will let go of.
+    ['CHAMPIONS 1987', 'FINALISTS 1994', 'CHAMPIONS 2003', 'MOST SPORTSMANLIKE 2011'].forEach((t, i) => {
+      sign((g, w, h) => {
+        const [paper, ink] = i % 2 ? ['#b01f2c', '#f4efe0'] : ['#17386f', '#ffd34d'];
+        g.fillStyle = paper;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.lineTo(w, 0);
+        g.lineTo(w, h * 0.8);
+        g.lineTo(w / 2, h);
+        g.lineTo(0, h * 0.8);
+        g.fill();
+        g.fillStyle = ink;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        const parts = t.split(' ');
+        parts.forEach((p, k) => {
+          g.font = `800 ${Math.round(h * 0.15)}px ${LETTERS}`;
+          g.fillText(p, w / 2, h * (0.2 + k * 0.19), w * 0.84);
+        });
+      }, 20, 30, [-184, -160, 160, 184][i] as number, 92);
+    });
+  }
+
+  /** Two sets of bleachers, five planks each, and whoever has turned up: a handful, unless it is the playoffs. */
+  private seating(files: Models, rng: Rng, back: number): void {
+    const { people, light } = this.options;
     const seats: Seat[] = [];
-    const aisle = (along: number): boolean => Math.abs(((along + 1000) % 150) - 75) > 67;
-    for (const side of [-1, 1]) {
-      const runs: [number, number][] = side === 1 ? [[-deep + 75, GATE.z - GATE.half - 9], [GATE.z + GATE.half + 9, deep - 60]] : [[-deep + 75, deep - 60]];
-      for (let i = 0; i < rows; i++) {
-        const x = side * (half + 38 + i * step);
-        const y = i * 6;
-        for (const [from, to] of runs) {
-          steps.push(new THREE.BoxGeometry(step, y + 6, to - from).translate(x + side * 2, (y + 6) / 2 - 6.2, (from + to) / 2));
-          planks.push(block(3.6, 0.7, to - from - 2, x + side * 2.4, y + 5.6, (from + to) / 2, 0.2));
-          for (let z = from + 6; z < to; z += 24) feet.push(new THREE.BoxGeometry(2.6, 5.4, 0.7).translate(x + side * 2.4, y + 2.6, z));
-          for (let z = Math.ceil((from + 1000) / 150) * 150 - 1000; z < to; z += 150) nose.push(new THREE.BoxGeometry(0.9, 0.2, 15).translate(x - side * 4.6, y + 0.1, z));
-        }
-        for (let z = -deep + 80; z < deep - 64; z += 6.6) {
-          if (side === 1 && Math.abs(z - GATE.z) < GATE.half + 14) continue;
-          if (aisle(z)) continue;
-          seats.push({ x: x + side * 2.1, y, z: z + rng.range(-0.8, 0.8), turn: -side * (Math.PI / 2) });
-        }
+    const planks: THREE.BufferGeometry[] = [];
+    const legs: THREE.BufferGeometry[] = [];
+    const [step, rise, long] = [8, 4.6, 78];
+    for (const x of [-112, 112]) {
+      for (let i = 0; i < 5; i++) {
+        const [y, z] = [i * rise, back + 44 - i * step];
+        planks.push(block(long, 0.7, 3.6, x, y + 5.6, z - 2.4, 0.2), block(long, 0.6, 3.8, x, y - 0.1, z + 1.6, 0.2));
+        for (const dx of [-0.46, -0.15, 0.15, 0.46]) legs.push(new THREE.BoxGeometry(0.8, y + 5.4, 0.8).translate(x + dx * long, (y + 5.4) / 2 - 0.2, z - 2.4));
+        for (let sx = -long / 2 + 4; sx < long / 2 - 3; sx += 6.8) seats.push({ x: x + sx + rng.range(-0.7, 0.7), y, z: z - 2.1, turn: 0 });
+      }
+      // Rails at both ends and the back.
+      for (const s of [-1, 1]) {
+        legs.push(new THREE.CylinderGeometry(0.4, 0.4, 46, 7).rotateX(Math.PI / 2 - 0.52).translate(x + s * (long / 2 + 0.8), 21, back + 27), new THREE.CylinderGeometry(0.4, 0.4, 46, 7).rotateX(Math.PI / 2 - 0.52).translate(x + s * (long / 2 + 0.8), 15, back + 27));
       }
     }
-    for (let i = 0; i < rows; i++) {
-      const z = -deep - 36 - i * step;
-      const y = i * 6;
-      steps.push(new THREE.BoxGeometry(560, y + 6, step).translate(0, (y + 6) / 2 - 6.2, z - 2));
-      planks.push(block(556, 0.7, 3.6, 0, y + 5.6, z - 2.4, 0.2));
-      for (let x = -270; x < 272; x += 24) feet.push(new THREE.BoxGeometry(0.7, 5.4, 2.6).translate(x, y + 2.6, z - 2.4));
-      for (const x of [-90, 90]) nose.push(new THREE.BoxGeometry(15, 0.2, 0.9).translate(x, y + 0.1, z + 4.6));
-      for (let x = -262; x <= 262; x += 6.6) if (Math.abs(Math.abs(x) - 90) > 9) seats.push({ x: x + rng.range(-0.8, 0.8), y, z: z - 2.1, turn: 0 });
-    }
-    this.mesh(merge(steps), dim(0x9a9da0, 0.92));
-    this.mesh(merge(planks), dim(0xb4babf, 0.42, { metalness: 0.75 }));
-    this.mesh(merge(feet), dim(0x4c5157, 0.6));
-    this.mesh(merge(nose), dim(0xd8b02a, 0.8));
+    this.mesh(merge(planks), dim(0xc3c9ce, 0.4, { metalness: 0.7 }), true);
+    this.mesh(merge(legs), dim(0x8d959c, 0.5, { metalness: 0.5 }), true);
 
-    // A rail along the front of the bleachers.
-    const rail: THREE.BufferGeometry[] = [];
-    const pipe = (x0: number, z0: number, x1: number, z1: number, y: number): THREE.BufferGeometry => {
-      const g = new THREE.CylinderGeometry(0.45, 0.45, Math.hypot(x1 - x0, z1 - z0), 8);
-      return (x0 === x1 ? g.rotateX(Math.PI / 2) : g.rotateZ(Math.PI / 2)).translate((x0 + x1) / 2, y, (z0 + z1) / 2);
-    };
-    for (const y of [6.5, 13]) {
-      rail.push(pipe(-half - 28, -deep + 75, -half - 28, deep - 60, y), pipe(half + 28, GATE.z + GATE.half + 9, half + 28, deep - 60, y), pipe(half + 28, -deep + 75, half + 28, GATE.z - GATE.half - 9, y), pipe(-280, -deep - 28, 280, -deep - 28, y));
+    const packed = people > TURNOUT;
+    let here: Seat[];
+    if (packed) {
+      // Everyone the town has: the benches full, and the rest standing two deep along the glass.
+      here = seats.filter(() => rng.next() < (light ? 0.7 : 0.94));
+      const glass = -(this.rink.bottom - this.rink.top) / 2 - 8;
+      for (let x = -this.rink.centerX * 0 - 92; x <= 92; x += 7.2) {
+        here.push({ x: x + rng.range(-1.4, 1.4), y: 0, z: glass + rng.range(-1, 1), turn: 0, up: true });
+        if (!light && rng.next() < 0.75) here.push({ x: x + 3.4 + rng.range(-1, 1), y: 0, z: glass - 8 + rng.range(-1, 1), turn: 0, up: true });
+      }
+    } else {
+      // Friends, partners, a kid waiting for public skate. They sit in ones and twos, and one of them always stands at the glass.
+      const pick: Seat[] = [];
+      const pool = [...seats];
+      while (pick.length < people - 1 && pool.length) {
+        const at = rng.int(pool.length);
+        const [one] = pool.splice(at, 1);
+        if (!one || one.y > 14) continue;
+        pick.push(one);
+        const beside = pool.findIndex((s) => s.y === one.y && Math.abs(s.x - one.x) < 8.5);
+        if (pick.length < people - 1 && beside >= 0 && rng.next() < 0.6) pick.push(...pool.splice(beside, 1));
+      }
+      if (people > 0) pick.push({ x: rng.range(-70, 70), y: 0, z: -(this.rink.bottom - this.rink.top) / 2 - 9, turn: 0, up: true });
+      here = pick;
     }
-    for (let z = -deep + 75; z < deep - 60; z += 32) {
-      rail.push(new THREE.CylinderGeometry(0.45, 0.45, 13, 8).translate(-half - 28, 6.5, z));
-      if (Math.abs(z - GATE.z) > GATE.half + 9) rail.push(new THREE.CylinderGeometry(0.45, 0.45, 13, 8).translate(half + 28, 6.5, z));
-    }
-    for (let x = -280; x <= 280; x += 32) rail.push(new THREE.CylinderGeometry(0.45, 0.45, 13, 8).translate(x, 6.5, -deep - 28));
-    this.mesh(merge(rail), dim(0x9aa1a8, 0.4, { metalness: 0.8 }));
-
-    const bricks = this.keep(texture(rough(9, '#8f949b', 16)));
-    bricks.wrapS = bricks.wrapT = THREE.RepeatWrapping;
-    bricks.repeat.set(12, 2);
-    this.mesh(new THREE.PlaneGeometry(1400, 220).translate(0, 100, -deep - 160), dim(0x77828f, 0.9, { map: bricks }));
-
-    // A beer league crowd: friends, partners, and whoever is waiting for the next ice time. They sit where the seats are good.
-    const full = this.options.light ? 0.16 : 0.3;
-    const taken = seats.filter((s) => rng.next() < full * (s.y < 20 ? 1.35 : 0.75));
-    this.crowd = new Crowd(files, taken, this.colours, rng, DIM * 1.25);
+    if (!here.length) return;
+    this.crowd = new Crowd(files, here, this.colours, rng, DIM * 1.25);
     this.house.add(this.crowd.root);
   }
 
-  /** The machine's garage: a concrete tunnel through the bleachers, a rolled-up door over it, and two swinging gates in the boards. */
+  /** What every public rink has lying round it. */
+  private clutter(rng: Rng, side: number, back: number, deep: number): void {
+    const rubberMat: THREE.BufferGeometry[] = [];
+    const wood: THREE.BufferGeometry[] = [];
+    const helpers: THREE.BufferGeometry[] = [];
+    const bins: THREE.BufferGeometry[] = [];
+    // Low benches along the walls for lacing up.
+    for (const z of [-150, -70, 120]) wood.push(block(5, 0.9, 46, -side + 5, 5.6, z, 0.2), block(3.6, 5.4, 1.4, -side + 5, 2.6, z - 18, 0.1), block(3.6, 5.4, 1.4, -side + 5, 2.6, z + 18, 0.1));
+    for (const z of [-90, 40]) wood.push(block(5, 0.9, 46, side - 5, 5.6, z, 0.2), block(3.6, 5.4, 1.4, side - 5, 2.6, z - 18, 0.1), block(3.6, 5.4, 1.4, side - 5, 2.6, z + 18, 0.1));
+    // The frames small children push round at public skate, stacked by the wall.
+    for (let i = 0; i < 7; i++) {
+      const [x, z] = [-side + 9 + (i % 2) * 1.2, back + 74 + i * 5.2];
+      helpers.push(new THREE.TorusGeometry(4.6, 0.55, 6, 14, Math.PI).translate(x, 7, z), new THREE.CylinderGeometry(0.55, 0.55, 8, 7).translate(x - 4.6, 3.4, z), new THREE.CylinderGeometry(0.55, 0.55, 8, 7).translate(x + 4.6, 3.4, z));
+    }
+    for (const [x, z] of [[-side + 6, back + 22], [side - 7, back + 24], [64, back + 6], [-64, back + 6]] as const) bins.push(new THREE.CylinderGeometry(3.6, 3, 10.5, 14).translate(x, 5, z));
+    for (let i = 0; i < 9; i++) rubberMat.push(block(5.5, 3.2, 10, -side + 8 + rng.range(-1.5, 1.5), 1.5, -30 + i * 11 + rng.range(-2, 2), 1.2));
+    this.mesh(merge(wood), dim(0xa9743f, 0.6), true);
+    this.mesh(merge(helpers), dim(0x2f7fc4, 0.4));
+    this.mesh(merge(bins), dim(0x3a4048, 0.6));
+    // Hockey bags.
+    this.mesh(merge(rubberMat), dim(0x1b1d22, 0.75));
+    // A drinks machine with its light on, by the snack bar.
+    const [c, g] = canvas(128, 256);
+    g.fillStyle = '#0d3f8a';
+    g.fillRect(0, 0, 128, 256);
+    g.fillStyle = '#e8f2ff';
+    g.fillRect(10, 14, 82, 150);
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 6; x++) {
+      g.fillStyle = ['#c22a2a', '#2c8a4a', '#e0a020', '#2a5ac2'][(x + y) % 4] as string;
+      g.fillRect(14 + x * 13, 20 + y * 29, 9, 22);
+    }
+    g.fillStyle = '#ffffff';
+    g.font = `800 40px ${LETTERS}`;
+    g.fillText('COLD', 14, 222);
+    this.mesh(new THREE.PlaneGeometry(13, 25).rotateY(-Math.PI / 2).translate(side - 9.1, 12.5, -2), new THREE.MeshBasicMaterial({ map: this.keep(texture(c)) }));
+    this.mesh(block(9, 25, 13.4, side - 4.5, 12.4, -2, 0.4), dim(0x10386e, 0.5));
+    void deep;
+  }
+
+  /** The machine's garage: a bay behind the side wall, a rolled-up door over it, and two swinging gates in the boards. */
   private garage(): void {
     const x = (this.rink.right - this.rink.left) / 2;
     const { z, half } = GATE;
-    const long = 130;
-    const middle = x + 7 + long / 2;
-    this.mesh(merge([block(long, 40, 3, middle + 12, 20, z - half - 5), block(long, 40, 3, middle + 12, 20, z + half + 5), block(3, 40, half * 2 + 14, x + long + 10, 20, z)]), dim(0x9a9fa4, 0.9));
-    this.mesh(block(long, 0.6, half * 2 + 6, middle, 0, z, 0.05), matt(0x2c3036, 0.35, { envMapIntensity: 0.35 }));
+    const long = 110;
+    const mouth = x + ROOM.side;
+    const middle = mouth + long / 2;
+    this.mesh(merge([block(long, 40, 3, middle, 20, z - half - 5.5), block(long, 40, 3, middle, 20, z + half + 5.5), block(3, 40, half * 2 + 14, mouth + long, 20, z), block(long, 2, half * 2 + 14, middle, 41, z)]), dim(0x70757a, 0.9));
+    // Wet concrete from the boards to the door.
+    this.mesh(block(ROOM.side - 6 + long, 0.6, half * 2 + 6, x + 6 + (ROOM.side - 6 + long) / 2, 0, z, 0.05), matt(0x3c4147, 0.3, { envMapIntensity: 0.4 }));
     this.mesh(block(8, 0.8, half * 2, x + 8, 0.2, z, 0.2), matt(0x101215, 0.95));
     const [c, g] = canvas(256, 32);
     g.fillStyle = '#d3a81f';
@@ -563,7 +795,7 @@ export class Arena3D {
       g.fill();
     }
     const stripes = this.keep(texture(c));
-    this.mesh(new THREE.BoxGeometry(2, 5, half * 2 + 10).translate(x + 30, 39, z), dim(0xffffff, 0.7, { map: stripes }));
+    this.mesh(new THREE.BoxGeometry(2, 5, half * 2 + 10).translate(mouth - 0.4, 38, z), dim(0xffffff, 0.7, { map: stripes }));
     for (const s of [1, -1] as const) {
       const hinge = new THREE.Group();
       hinge.position.set(x + 0.6, 0, z + s * half);
@@ -580,17 +812,16 @@ export class Arena3D {
     }
   }
 
-  /** A lamp-board on a stand above the far bleachers. */
+  /** The lamp-board, bolted to the end wall over the lobby window. */
   private scoreboard(): Arena3D['led'] {
     const deep = (this.rink.bottom - this.rink.top) / 2;
     const [c, g] = canvas(1024, 256);
     const map = this.keep(texture(c));
-    const z = -deep - 74;
-    this.mesh(block(118, 33, 5, 0, 52, z, 0.8), dim(0x2a2e35, 0.6));
-    const face = new THREE.Mesh(this.keep(new THREE.PlaneGeometry(112, 28)), this.keep(new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.35, 1.35, 1.35) })));
-    face.position.set(0, 52, z + 2.7);
+    const z = -deep - ROOM.end + 3;
+    this.mesh(block(104, 29, 5, 0, 54, z, 0.8), dim(0x2a2e35, 0.6));
+    const face = new THREE.Mesh(this.keep(new THREE.PlaneGeometry(100, 25)), this.keep(new THREE.MeshBasicMaterial({ map, color: new THREE.Color(1.35, 1.35, 1.35) })));
+    face.position.set(0, 54, z + 2.7);
     this.house.add(face);
-    this.mesh(merge([block(3, 40, 3, -44, 18, z - 1), block(3, 40, 3, 44, 18, z - 1)]), dim(0x3a3f47, 0.6));
     return { map, g, shown: '' };
   }
 
@@ -624,6 +855,11 @@ export class Arena3D {
   /** The rail along the near end, in front of the picture when the camera is low. */
   showNearRail(on: boolean): void {
     for (const m of this.nearRail) m.visible = on;
+  }
+
+  /** The roof's steel and lamps, seen only by a camera that is under them. */
+  seenFrom(height: number): void {
+    for (const m of this.rafters) m.visible = height < ROOM.roof - 28;
   }
 
   /** Swing the machine's gates. */

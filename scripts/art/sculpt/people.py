@@ -68,12 +68,37 @@ class Figure:
         self.parts.append(dict(group=group, mat=mat, V=V, F=np.asarray(F), N=N, w=w, uv=np.asarray(uv, np.float32), tint=np.ones((len(V), 3), np.float32) if tint is None else tint, target=target, face_mat=face_mat))
 
     def pieces(self, group, bone, pieces):
-        for _, V, F, mat in pieces:
-            self.add(group, mat, V, F, bone=bone)
+        for name, V, F, mat in pieces:
+            # A glove is painted by how far along the hand and how far round it; the catching glove by its pocket.
+            uv = V[:, [2, 0]] if name == 'glove' else V[:, [1, 2]] if name in ('trapper', 'blocker') else None
+            self.add(group, mat, V, F, bone=bone, uv=uv)
+            if name == 'trapper':
+                # The pocket is dark leather, polished by pucks.
+                deep = smooth(1.62, 1.35, np.linalg.norm((V[:, 1:] - v(0.12, 1.3)) / v(1, 1.02), axis=1)) * smooth(0.25, -0.05, V[:, 0])
+                self.parts[-1]['tint'] = np.repeat(1 - 0.80 * deep[:, None], 3, 1).astype(np.float32)
 
 
-def face(fig, folder):
-    V, F, E, eye = H.head(folder, [('caucasian-male-young.target', 0.8), ('african-male-young.target', 0.2)])
+# Who plays beer league: six men, mixed from the MakeHuman targets (CC0). (young or old, how heavy, where his people are from)
+YOUNG, OLD, HEAVY, THIN = 'male-young.target', 'male-old.target', 'universal-male-young-averagemuscle-maxweight.target', 'universal-male-young-averagemuscle-minweight.target'
+MEN = [
+    [('caucasian-' + YOUNG, 0.85), ('african-' + YOUNG, 0.15)],
+    [('caucasian-' + OLD, 0.55), ('caucasian-' + YOUNG, 0.45), (THIN, 0.35)],
+    [('african-' + YOUNG, 0.9), ('african-' + OLD, 0.1)],
+    [('asian-' + YOUNG, 0.8), ('caucasian-' + YOUNG, 0.2)],
+    [('caucasian-' + YOUNG, 0.6), ('caucasian-' + OLD, 0.4), (HEAVY, 0.8)],
+    [('asian-' + YOUNG, 0.4), ('african-' + YOUNG, 0.45), ('caucasian-' + OLD, 0.15), (HEAVY, 0.35)],
+]
+
+
+def face(fig, folder, men):
+    """The heads, each a group of its own ('face0' and so on) with a beard to go with it, and two heads of hair."""
+    for i in men:
+        one_face(fig, folder, i)
+    hair(fig)
+
+
+def one_face(fig, folder, who):
+    V, F, E, eye = H.head(folder, MEN[who])
     R, o = fig.f['head']
     vv, ff, _ = kit.keep(V, F, V[F].mean(1)[:, 1] > -2.95)
     # The neck goes down inside the collar: draw it in below the jaw so none of the chest comes through the sweater.
@@ -94,14 +119,16 @@ def face(fig, folder):
     dab(front * bump(y, ey + 0.30, 0.075) * smooth(0.10, 0.2, ax) * (1 - smooth(0.62, 0.78, ax)) * 1.3, (0.32, 0.24, 0.2))
     mouth = ey - 0.93
     dab(front * bump(y, mouth, 0.085) * (1 - smooth(0.26, 0.42, ax)) * (z > 1.05), (0.86, 0.55, 0.55))
-    dab(front * bump(y, ey - 0.45, 0.3) * smooth(0.2, 0.5, ax) * (1 - smooth(0.6, 1.0, ax)), (1.0, 0.82, 0.80), 0.6)
+    # Cold rink, warm work: red cheeks, nose and ears.
+    dab(front * bump(y, ey - 0.45, 0.3) * smooth(0.2, 0.5, ax) * (1 - smooth(0.6, 1.0, ax)), (1.0, 0.76, 0.74), 0.75)
+    dab(front * bump(y, ey - 0.42, 0.16) * (1 - smooth(0.12, 0.3, ax)), (1.0, 0.80, 0.78), 0.7)
     dab(bump(ax, 0.42, 0.22) * bump(y, ey, 0.16) * front, (0.72, 0.62, 0.62), 0.7)
-    # Stubble: jaw, chin and lip. How dark it is belongs to the player, so it goes in its own channel by way of the hair colour.
     jaw = smooth(mouth + 0.42, mouth + 0.12, y) * smooth(-0.25, 0.25, z) * smooth(mouth - 1.05, mouth - 0.65, y)
     neck = smooth(-1.75, -2.9, y)
     w = {'head': 1 - neck, 'torso': neck}
-    # uv.x carries the stubble.
-    fig.add('body', 'skin', vv @ R + o, ff, w=w, uv=np.stack([jaw, y], -1), tint=tint, target=3000)
+    g = f'face{who}'
+    # uv.x carries the stubble: how dark it is belongs to the player.
+    fig.add(g, 'skin', vv @ R + o, ff, w=w, uv=np.stack([jaw, y], -1), tint=tint, target=2300)
     ev, ef, _ = kit.keep(V, E, np.ones(len(E), bool))
     t = np.full((len(ev), 3), 0.9, np.float32)
     for s in (1, -1):
@@ -109,18 +136,64 @@ def face(fig, folder):
         d = np.linalg.norm((ev - c) * v(1, 1, 0.3), axis=1)
         t[d < 0.13] = (0.22, 0.17, 0.12)
         t[d < 0.055] = (0.02, 0.02, 0.02)
-    fig.add('body', 'eye', ev, ef, bone='head')
+    fig.add(g, 'eye', ev, ef, bone='head', target=160)
     fig.parts[-1]['tint'] = t
-    # Hair at the back and sides, where it shows under a helmet.
-    from sdf import both, cut, ell, mesh, noise, plane
+    beard(fig, vv, ff, mouth, who)
+
+
+def beard(fig, V, F, mouth, who):
+    """A real one: grown out of the jaw, thickest at the chin, open at the lips, ragged at the ends."""
+    from sdf import noise
+    x, y, z = V.T
+    ax = np.abs(x)
+    lips = np.exp(-((y - mouth) / 0.11) ** 2) * (1 - smooth(0.24, 0.36, ax)) * (z > 0.9)
+    # Up in front of the ears as sideburns, across under the nose, and down over the edge of the jaw.
+    line = mouth + 0.20 + 0.75 * smooth(0.55, 1.05, ax)
+    area = smooth(line + 0.10, line - 0.12, y) * smooth(-0.15, 0.20, z) * smooth(mouth - 1.30, mouth - 1.0, y) * (1 - lips)
+    N = kit.normals(V, F)
+    chin = np.exp(-(ax / 0.5) ** 2) * smooth(mouth - 0.1, mouth - 0.6, y)
+    thick = area * (0.13 + 0.26 * chin + 0.05 * noise(V * 5.0) + 0.05 * noise(V * v(14, 4, 14)))
+    P = V + N * thick[:, None] + v(0, -0.16, 0.05) * (area * chin)[:, None]
+    m = (area > 0.16)[F].all(1)
+    bv, bf, _ = kit.keep(P, F, m)
+    if len(bf):
+        fig.add(f'beard{who}', 'hair', bv, bf, bone='head', target=700, uv=np.stack([bv[:, 0] * 2.2, bv[:, 1]], -1))
+
+
+def hair(fig):
+    """What shows under a helmet: short at the back and sides, or the flow."""
+    from sdf import both, cut, ell, mesh, noise, plane, union
     f = ell((0, -0.10, -0.16), (1.27, 1.42, 1.68))
     f = both(f, plane((0, 0, 0.12), (0, -0.55, 1)))
     f = cut(f, plane((0, -1.30, 0), (0, 1, 0)), k=0.1)
     f = cut(f, both(plane((0, -0.35, 0), (0, 1, 0.55)), plane((0, 0, -0.55), (0, 0, -1))), k=0.1)
     g = lambda p: f(p) + 0.05 * noise(p * v(4.5, 1.2, 4.5))
-    hv, hf = mesh(g, (-1.6, -1.8, -2.1), (1.6, 1.6, 0.8), 0.09)
+    hv, hf = mesh(g, (-1.6, -1.8, -2.1), (1.6, 1.6, 0.8), 0.08)
     hv, hf = kit.tidy(hv, hf, 1, 700)
-    fig.add('body', 'hair', hv, hf, bone='head')
+    fig.add('hair', 'hair', hv, hf, bone='head', uv=np.stack([hv[:, 0] * 2.2, hv[:, 1]], -1))
+    # Out from under the helmet, over the ears and the collar, curling up at the ends.
+    locks = []
+    rng = np.random.default_rng(7)
+    for a in np.linspace(-2.05, 2.05, 23):
+        s, c = np.sin(a), -np.cos(a)
+        r0 = v(s * 1.22, 0, c * 1.55 - 0.14)
+        d = v(s, 0, c)
+        long = 2.35 - 0.85 * smooth(1.2, 2.0, abs(a)) + rng.uniform(-0.25, 0.25)
+        flip = rng.uniform(0.25, 0.55)
+        locks.append(tube_of([r0 + v(0, -0.35, 0), r0 + d * 0.10 + v(0, -1.0, 0), r0 * v(0.95, 1, 0.98) + d * 0.02 + v(rng.uniform(-0.1, 0.1), -long + 0.45, -0.05), r0 * v(0.95, 1, 1) + d * flip + v(0, -long + 0.12, 0)], [0.24, 0.25, 0.20, 0.06]))
+    f2 = union(*locks, k=0.10)
+    h = lambda p: f2(p) + 0.045 * noise(p * v(7.5, 1.6, 7.5))
+    hv, hf = mesh(h, (-2.3, -3.0, -2.6), (2.3, 0.1, 1.5), 0.075)
+    hv, hf = kit.tidy(hv, hf, 1, 1300)
+    # The ends hang on the shoulders and swing with them a little.
+    low = smooth(-1.3, -2.6, hv[:, 1]) * 0.45
+    R, o = fig.f['head']
+    fig.add('flow', 'hair', hv @ R + o, hf, w={'head': 1 - low, 'torso': low}, uv=np.stack([hv[:, 0] * 2.2, hv[:, 1]], -1))
+
+
+def tube_of(points, radii):
+    from sdf import tube
+    return tube(points, radii)
 
 
 def spread(w, F, n, times):
@@ -199,7 +272,7 @@ def soft(fig, build, long=False, cache=None):
     px, pt = (straighten(q, V, arm == 0) for q in (r['x'], t))
     pz, pa = (np.where(V[:, 0] > 0, straighten(q, V, arm == 1), straighten(q, V, arm == -1)) for q in (r['z'], along))
     fm = np.where(sleeve, MATS.index('sleeve'), np.where(back, MATS.index('jerseyB'), MATS.index('jerseyF')))
-    fig.add('body', None, V, F, w=w, uv=np.stack([px, pt], -1), face_mat=fm, target=9000)
+    fig.add('body', None, V, F, w=w, uv=np.stack([px, pt], -1), face_mat=fm, target=13000)
     # Which print a point takes goes by the piece of cloth it is drawn on, so nothing smears across the shoulder seam.
     fig.parts[-1]['uv2'] = np.stack([pz, pa], -1).astype(np.float32)
 
@@ -251,7 +324,7 @@ def soft(fig, build, long=False, cache=None):
 def skater(folder):
     fig = Figure('skater')
     soft(fig, body.Build(), cache='/tmp/sculpt/jersey_skater.pkl')
-    face(fig, folder)
+    face(fig, folder, range(6))
     for i, n in enumerate('LR'):
         fig.pieces('body', 'hand' + n, gear.glove((1, -1)[i]))
         fig.pieces('body', 'foot' + n, gear.skate())
@@ -266,7 +339,7 @@ def skater(folder):
 def referee(folder):
     fig = Figure('referee')
     soft(fig, body.Build(bulk=0.96, belly=0.15, pads=0.62), long=True, cache='/tmp/sculpt/jersey_ref.pkl')
-    face(fig, folder)
+    face(fig, folder, [1])
     for i, n in enumerate('LR'):
         fig.pieces('body', 'hand' + n, gear.fist((1, -1)[i]))
         fig.pieces('body', 'foot' + n, gear.skate())
@@ -278,7 +351,7 @@ def referee(folder):
 def goalie(folder):
     fig = Figure('goalie')
     soft(fig, body.Build(bulk=1.13, pads=1.22, goalie=True), cache='/tmp/sculpt/jersey_goalie.pkl')
-    face(fig, folder)
+    face(fig, folder, [0, 2, 4])
     # He catches with his left.
     fig.pieces('body', 'handL', G.trapper())
     fig.pieces('body', 'handR', G.mirror(G.blocker()) + gear.glove(-1))
@@ -288,7 +361,7 @@ def goalie(folder):
         turn = np.diag([-1.0, -1.0, 1.0]).astype(np.float32)
         for name, V, F, mat in G.leg_pad((1, -1)[i]):
             k = len(fig.parts)
-            fig.add('body', mat, V @ turn, F, bone='shin' + n, uv=V[:, :2], target=1700)
+            fig.add('body', mat, V @ turn, F, bone='shin' + n, uv=np.stack([V[:, 0] * (1, -1)[i], V[:, 1]], -1), target=2600 if mat == 'pad' else None)
     fig.pieces('body', 'stick', G.stick())
     fig.pieces('body', 'blade', gear.blade(True))
     fig.pieces('helmet', 'head', G.mask())
@@ -314,13 +387,14 @@ def thin(p, ratio):
 
 
 def export(fig, path, ratio=1.0, rays=48, MATS=MATS, BONES=BONES):
-    solid_v = np.concatenate([p['V'] for p in fig.parts if p['group'] not in ('visor', 'cage') and p['mat'] not in ('blacktape', 'carbon', 'tape', 'stickband', 'paint')])
+    # What throws shade on the rest. Of the heads, only the first one listed: they all sit in the same place.
+    heads = [g for g in dict.fromkeys(p['group'] for p in fig.parts) if g.startswith('face')][1:]
+    blocks = [p for p in fig.parts if p['group'] not in ('visor', 'cage', 'flow', *heads) and not p['group'].startswith('beard') and p['mat'] not in ('blacktape', 'carbon', 'tape', 'stickband', 'paint')]
     n, faces = 0, []
-    for p in fig.parts:
-        if p['group'] not in ('visor', 'cage') and p['mat'] not in ('blacktape', 'carbon', 'tape', 'stickband', 'paint'):
-            faces.append(p['F'] + n)
-            n += len(p['V'])
-    solid = (solid_v, np.concatenate(faces))
+    for p in blocks:
+        faces.append(p['F'] + n)
+        n += len(p['V'])
+    solid = (np.concatenate([p['V'] for p in blocks]), np.concatenate(faces))
     groups = {}
     # Points are whole numbers of 1/unit, and must fit in sixteen bits.
     unit = min(1024, int(32000 / max(np.abs(p['V']).max() for p in fig.parts)))

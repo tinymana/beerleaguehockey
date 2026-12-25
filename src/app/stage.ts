@@ -39,6 +39,13 @@ export function profileFit(profile: ProfileName, windowWidth: number, windowHeig
   return { zoom: Math.max(1, Math.floor(ratio)), shrink: Math.min(1, ratio) };
 }
 
+let share = 1;
+
+/** On a phone held upright the 2.5D picture runs down behind the controls: how much of its height is the part to play in. */
+export function pictureShare(): number {
+  return share;
+}
+
 let current: ProfileName = 'ice';
 let refit: (() => void) | null = null;
 
@@ -73,6 +80,9 @@ export function fitStage(game: Phaser.Game): void {
     // The 2.5D rink is drawn to whatever shape the room is.
     document.body.style.setProperty('--rink-w', `${area.width}px`);
     document.body.style.setProperty('--rink-h', `${area.height}px`);
+    const deep = area.portrait ? window.innerHeight : area.height;
+    document.body.style.setProperty('--canvas-h', `${deep}px`);
+    share = area.height / Math.max(1, deep);
     stage.style.width = `${width * zoom}px`;
     stage.style.height = `${height * zoom}px`;
     stage.style.flexShrink = '0';

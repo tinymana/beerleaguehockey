@@ -11,20 +11,25 @@ def leg_pad(side):
         q = p.copy()
         y = p[:, 1]
         # It curves back at the top and breaks forward over the skate.
-        q[:, 2] -= -0.030 * np.maximum(0, y) ** 2 + 0.55 * np.maximum(0, -4.6 - y) + 0.05 * np.minimum(0, y + 1) * 0
+        q[:, 2] -= -0.030 * np.maximum(0, y) ** 2 + 0.85 * np.maximum(0, -3.7 - y)
         return q
     slab = box((0, -0.75, 1.55), (1.78, 5.95, 0.52), 0.34)
     wing = box((side * 1.55, -0.8, 0.95), (0.28, 5.2, 0.85), 0.24)
     knee = box((-side * 1.3, 0.0, 0.65), (0.42, 1.5, 0.85), 0.3)
     f = union(slab, wing, knee, k=0.25)
     # Rolls: one down the outside, breaks at the knee, above it and at the shin.
-    f = cut(f, box((side * 1.02, -0.6, 2.14), (0.035, 6.2, 0.16), 0.03), k=0.14)
-    for y in (2.45, 0.95, -0.75):
-        f = cut(f, box((-side * 0.4, y, 2.14), (1.42, 0.035, 0.14), 0.03), k=0.13)
-    f = cut(f, box((0, -4.5, 2.14), (2.2, 0.035, 0.12), 0.03), k=0.12)
+    f = union(f, box((side * 1.40, -0.6, 2.02), (0.36, 5.7, 0.30), 0.27), k=0.05)
+    f = cut(f, box((side * 1.02, -0.6, 2.14), (0.05, 6.2, 0.24), 0.03), k=0.10)
+    # Three fat knee rolls, then the shin and the boot break.
+    for y in (2.45, 1.40, 0.35, -0.75):
+        f = cut(f, box((-side * 0.4, y, 2.14), (1.42, 0.05, 0.24), 0.03), k=0.15)
+    f = cut(f, box((-side * 0.4, -4.5, 2.14), (1.42, 0.05, 0.2), 0.03), k=0.13)
     g = lambda p: f(bend(p))
     V, F = mesh(g, (-2.6, -7.4, -0.8), (2.6, 6.2, 3.8), 0.11)
-    return [('pad', *kit.tidy(V, F, 2, 3000), 'pad')]
+    V, F = kit.tidy(V, F, 1, 3400)
+    # Straps round the back of the calf.
+    straps = [[(-1.5, y, 1.1), (-1.25, y, -0.55), (0, y - 0.05, -1.25), (1.25, y, -0.55), (1.5, y, 1.1)] for y in (0.9, -1.5, -3.6)]
+    return [('pad', V, F, 'pad'), ('straps', *wires(straps, 0.13, 5), 'black')]
 
 
 def trapper():
